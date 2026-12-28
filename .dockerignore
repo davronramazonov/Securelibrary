@@ -1,0 +1,15 @@
+.git
+.github
+node_modules
+**/node_modules
+**/dist
+**/coverage
+.env
+.env.*
+!.env.example
+storage
+private-storage
+uploads
+backups
+*.log
+.DS_Store
