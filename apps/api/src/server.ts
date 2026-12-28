@@ -9,7 +9,7 @@ import { isValidTelegramId, parseSingleByteRange } from "./validation.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { MalwareDetectedError, scanBufferWithClamAV } from "./clamav.js";
-import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import dotenv from "dotenv";
 
@@ -17,7 +17,9 @@ dotenv.config({ path: path.resolve(process.cwd(), "../../.env") });
 
 const prisma = new PrismaClient();
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? "./private-storage");
-const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
+const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB ?? 100);
+if (!Number.isFinite(MAX_UPLOAD_MB) || MAX_UPLOAD_MB < 1 || MAX_UPLOAD_MB > 120) throw new Error("MAX_UPLOAD_MB must be between 1 and 120");
+const MAX_UPLOAD_BYTES = Math.floor(MAX_UPLOAD_MB * 1024 * 1024);
 const STREAM_TOKEN_SECRET = process.env.STREAM_TOKEN_SECRET ?? "";
 const CONVERTER_URL = process.env.CONVERTER_URL ?? "http://converter:3100";
 const CONVERTER_SHARED_SECRET = process.env.CONVERTER_SHARED_SECRET ?? "";
