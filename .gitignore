@@ -10,3 +10,7 @@ storage
 *.log
 backups
 private-storage
+
+database
+ci-database
+ci-files
