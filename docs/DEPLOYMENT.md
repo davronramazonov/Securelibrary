@@ -56,7 +56,7 @@ Run a backup manually:
 bash infra/backup.sh
 ```
 
-The script saves a PostgreSQL dump and private file volume under `backups/` with restrictive file permissions. Local backups are **not encrypted by default**. Encrypt them before transferring off-server, store copies separately, and test restoration regularly. Do not rely on the VM disk as the only backup.
+The script saves a PostgreSQL dump and private file volume under `backups/` with restrictive file permissions. To encrypt locally, install GPG, import the recipient public key and set `BACKUP_GPG_RECIPIENT` in `.env`; the script then encrypts and deletes the plaintext copies. Without that setting, local backups are **not encrypted**. Copy encrypted backups off-server and test restoration regularly.
 
 ## Important security limits
 
