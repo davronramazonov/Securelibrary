@@ -280,6 +280,7 @@ app.get("/api/admin/files", {
 });
 
 app.post("/api/admin/files", {
+  config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
   preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
 }, async (request: any, reply) => {
   let title = "";
