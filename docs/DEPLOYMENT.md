@@ -5,7 +5,7 @@ The production Compose stack contains PostgreSQL, the Fastify API, Telegram bot,
 ## 1. Server and network
 
 - Use an Ubuntu/Debian Linux VM with Docker Engine and the Docker Compose plugin.
-- For the full scanner configuration, plan for at least 8 GB RAM; ClamAV itself may use 3–4 GiB while loading or refreshing signatures.
+- For this full stack, 12 GB RAM is recommended. ClamAV itself may use 3–4 GiB while loading or refreshing signatures, and the API, database and isolated converter also have memory limits.
 - Attach a persistent OCI Block Volume for database and private documents. OCI encrypts Block Volumes, boot volumes and their backups at rest with AES-256 by default.
 - Create an A record for your domain pointing to the VM public IP.
 - Allow inbound TCP 80/443. Restrict SSH to your IP and use SSH keys. Do not expose PostgreSQL, ClamAV port 3310, or converter port 3100 to the public internet.
