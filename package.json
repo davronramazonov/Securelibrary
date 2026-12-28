@@ -2,14 +2,22 @@
   "name": "securelibrary",
   "private": true,
   "version": "0.1.0",
-  "workspaces": ["apps/api", "apps/web", "apps/bot"],
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "apps/bot",
+    "cloudflare"
+  ],
   "scripts": {
     "dev:api": "npm --workspace apps/api run dev",
     "dev:web": "npm --workspace apps/web run dev",
     "dev:bot": "npm --workspace apps/bot run dev",
     "build": "npm run build --workspaces --if-present",
     "db:generate": "npm --workspace apps/api run db:generate",
-    "db:migrate": "npm --workspace apps/api run db:migrate"
+    "db:migrate": "npm --workspace apps/api run db:migrate",
+    "deploy:cloudflare": "npm --workspace apps/web run build && npm --workspace cloudflare run deploy"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }
