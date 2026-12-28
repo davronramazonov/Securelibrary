@@ -6,7 +6,7 @@ declare global {
   }
 }
 
-type FileItem = { id: string; title: string; originalName?: string; mimeType: string; sizeBytes: string; createdAt: string; isPublished?: boolean; _count?: { grants: number } };
+type FileItem = { id: string; title: string; originalName?: string; mimeType: string; sizeBytes: string; createdAt: string; isPublished?: boolean; _count?: { grants: number }; grants?: { user: { telegramId: string; username?: string | null; firstName?: string | null } }[] };
 type UserItem = { id: string; telegramId: string; username?: string | null; firstName?: string | null; lastName?: string | null; role: string; status: string; createdAt: string };
 type AuditItem = { id: string; action: string; targetType?: string | null; targetId?: string | null; createdAt: string; actor?: { telegramId: string; username?: string | null } | null };
 
@@ -127,6 +127,15 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function changeRole(id: string, role: "USER" | "ADMIN") {
+    setBusy(true);
+    try {
+      await api(`/api/admin/users/${id}/role`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }) });
+      await loadAdmin();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Rolni o‘zgartirib bo‘lmadi."); }
+    finally { setBusy(false); }
+  }
+
   async function revokeUser(id: string) {
     if (!window.confirm(id + " foydalanuvchisini bloklaysizmi?")) return;
     setBusy(true);
@@ -210,12 +219,12 @@ export default function App() {
       </section>
       {role === "SUPER_ADMIN" && <section className="panel"><div className="section-title"><div><span className="eyebrow">FOYDALANUVCHILAR</span><h2>Telegram ID orqali ruxsat</h2></div></div>
         <form className="inline-form" onSubmit={allowUser}><input value={telegramId} onChange={e => setTelegramId(e.target.value)} placeholder="Telegram ID" inputMode="numeric" pattern="[0-9]{5,20}" required/><button className="primary-button" disabled={busy}>Ruxsat berish</button></form>
-        <div className="user-list">{users.map(user => <div className="user-row" key={user.id}><div><strong>{user.firstName || user.username || "Telegram foydalanuvchi"}</strong><span>{user.telegramId} · {user.role} · {user.status}</span></div>{user.role !== "SUPER_ADMIN" && user.status === "ACTIVE" && <button className="danger-button" onClick={() => revokeUser(user.telegramId)} disabled={busy}>Bloklash</button>}</div>)}</div>
+        <div className="user-list">{users.map(user => <div className="user-row" key={user.id}><div><strong>{user.firstName || user.username || "Telegram foydalanuvchi"}</strong><span>{user.telegramId} · {user.role} · {user.status}</span></div><div className="user-controls">{user.role !== "SUPER_ADMIN" && user.status === "ACTIVE" && <><select aria-label="Foydalanuvchi roli" value={user.role} onChange={e => changeRole(user.telegramId, e.target.value as "USER" | "ADMIN")}><option value="USER">USER</option><option value="ADMIN">ADMIN</option></select><button className="danger-button" onClick={() => revokeUser(user.telegramId)} disabled={busy}>Bloklash</button></>}</div></div>)}</div>
       </section>}
       <section className="panel full"><div className="section-title"><div><span className="eyebrow">KONTENT NAZORATI</span><h2>Fayllar va ruxsatlar</h2></div></div>
         {files.length === 0 ? <p className="empty">Hozircha fayl yo‘q.</p> : <div className="admin-files">{files.map(file => <article className="admin-file" key={file.id}>
           <div className="admin-file-head"><div><strong>{file.title}</strong><span>{file.originalName} · {formatSize(file.sizeBytes)} · {file._count?.grants ?? 0} ta ruxsat</span></div><span className={file.isPublished ? "status-on" : "status-off"}>{file.isPublished ? "Faol" : "Yashirin"}</span></div>
-          <div className="admin-actions"><input value={grantId[file.id] ?? ""} onChange={e => setGrantId(old => ({ ...old, [file.id]: e.target.value }))} placeholder="Ruxsat beriladigan Telegram ID" inputMode="numeric"/><button className="small-button" disabled={busy || !grantId[file.id]?.trim()} onClick={() => grant(file)}>Ruxsat berish</button><button className="small-button secondary" disabled={busy} onClick={() => togglePublish(file)}>{file.isPublished ? "Yashirish" : "E’lon qilish"}</button><button className="small-button danger" disabled={busy} onClick={() => deleteFile(file)}>O‘chirish</button></div>
+          <div className="admin-actions"><input value={grantId[file.id] ?? ""} onChange={e => setGrantId(old => ({ ...old, [file.id]: e.target.value }))} placeholder="Ruxsat beriladigan Telegram ID" inputMode="numeric"/><button className="small-button" disabled={busy || !grantId[file.id]?.trim()} onClick={() => grant(file)}>Ruxsat berish</button><button className="small-button secondary" disabled={busy} onClick={() => togglePublish(file)}>{file.isPublished ? "Yashirish" : "E’lon qilish"}</button><button className="small-button danger" disabled={busy} onClick={() => deleteFile(file)}>O‘chirish</button></div>{!!file.grants?.length && <div className="grant-list"><span>Ruxsat berilganlar:</span>{file.grants.map(grantItem => <button key={grantItem.user.telegramId} title="Ruxsatni bekor qilish" onClick={() => removeGrant(file, grantItem.user.telegramId)} disabled={busy}>{grantItem.user.firstName || grantItem.user.telegramId} ×</button>)}</div>}
         </article>)}</div>}
       </section>
       <section className="panel full"><div className="section-title"><div><span className="eyebrow">XAVFSIZLIK JURNALI</span><h2>Oxirgi amallar</h2></div></div>
