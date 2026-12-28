@@ -44,7 +44,7 @@ services:
       NODE_ENV: production
       CONVERTER_PORT: 3100
       CONVERTER_SHARED_SECRET: ${CONVERTER_SHARED_SECRET:?Set CONVERTER_SHARED_SECRET}
-      MAX_CONVERSION_BYTES: ${MAX_CONVERSION_BYTES:-104857600}
+      MAX_CONVERSION_MB: ${MAX_UPLOAD_MB:-100}
     read_only: true
     tmpfs:
       - /tmp:size=512m,mode=1777
