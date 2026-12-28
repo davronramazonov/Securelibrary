@@ -122,7 +122,7 @@ async function sendRangedFile(request: any, reply: any, filePath: string, mimeTy
     reply.header("Content-Length", size);
     return reply.send(createReadStream(filePath));
   }
-  const match = /^bytes=(\d*)-(\\d*)$/.exec(range);
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
   if (!match) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
   let start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
   let end = match[2] && match[1] ? Number(match[2]) : size - 1;
@@ -353,7 +353,7 @@ app.post("/api/admin/users/allow", {
   preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
 }, async (request: any, reply) => {
   const telegramId = String(request.body?.telegramId ?? "").trim();
-  if (!/^\\d{5,20}$/.test(telegramId)) return reply.code(400).send({ error: "INVALID_TELEGRAM_ID" });
+  if (!/^\d{5,20}$/.test(telegramId)) return reply.code(400).send({ error: "INVALID_TELEGRAM_ID" });
   const user = await prisma.user.upsert({
     where: { telegramId }, create: { telegramId, status: UserStatus.ACTIVE, role: UserRole.USER },
     update: { status: UserStatus.ACTIVE }, select: { id: true, telegramId: true, status: true, role: true },
