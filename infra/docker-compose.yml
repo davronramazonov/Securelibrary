@@ -37,6 +37,14 @@ services:
         condition: service_healthy
     networks: [private]
     expose: ["3000"]
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch(\u0027http://127.0.0.1:3000/health/ready\u0027).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
 
   web:
     build:
@@ -57,8 +65,11 @@ services:
       NODE_ENV: production
       BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN}
       WEB_APP_URL: ${WEB_APP_URL:?Set WEB_APP_URL}
-    depends_on: [api]
+    depends_on:
+      api:
+        condition: service_healthy
     networks: [private]
+    init: true
 
   proxy:
     image: caddy:2-alpine
@@ -73,7 +84,11 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    depends_on: [web, api]
+    depends_on:
+      web:
+        condition: service_started
+      api:
+        condition: service_healthy
     networks: [private]
 
 volumes:
