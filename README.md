@@ -5,60 +5,64 @@ Telegram Mini App for private, permission-controlled document viewing.
 ## Current functionality
 
 - Telegram Mini App signature and freshness validation on every protected API request.
-- Default-deny user access, Super Admin bootstrap via `SUPER_ADMIN_IDS`.
+- Default-deny user access, Super Admin bootstrap via SUPER_ADMIN_IDS.
 - Super Admin can activate/block users; Admin and Super Admin can upload, publish/hide, delete and grant/revoke file access.
-- Private disk storage outside the public web root; no public storage URLs.
-- Authorized preview endpoint checks user status and file grants on every request.
-- HTTP byte-range support for audio/video and PDF preview delivery.
-- PDF, image, audio and video preview; Office formats are converted to PDF using LibreOffice in the API container.
+- Private host-mounted storage outside the public web root; no public storage URLs.
+- Upload extension and file-signature checks followed by fail-closed ClamAV malware scanning before storage.
+- Office formats are converted to PDF by a separate non-root, resource-limited LibreOffice worker on an internal network. The worker receives only the file bytes and has no mount of private storage or database.
+- PDF.js reader, image/audio/video preview, and HTTP byte-range support.
+- Short-lived HMAC-signed, file-scoped HttpOnly media cookies; every media request checks current account and file permissions.
 - Audit event records for administrative actions.
-- Docker Compose deployment with PostgreSQL, API, bot, web app and automatic HTTPS via Caddy.
+- Docker Compose deployment with PostgreSQL, ClamAV, isolated converter, API, bot, web app and automatic HTTPS via Caddy.
+- Backup and isolated restore-verification scripts.
 
 > Important: browser-based viewing cannot prevent screenshots, screen recording, photographing the screen, or a determined user saving streamed bytes. The app removes ordinary download controls; it is not DRM.
 
 ## Stack
 
-React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, Docker Compose, Caddy and LibreOffice.
+React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, PDF.js, Docker Compose, Caddy, ClamAV and LibreOffice in a separate worker.
 
 ## Local development
 
 1. Install Node.js 22+ and PostgreSQL.
-2. Copy `.env.example` to `.env`.
-3. Set `BOT_TOKEN`, `STREAM_TOKEN_SECRET` (at least 32 random characters), `WEB_APP_URL`, `APP_DOMAIN`, `SUPER_ADMIN_IDS`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
-4. Run `npm install`.
-5. Run `npm run db:generate` and `npm run db:migrate`.
-6. Start the API, web app and bot using `npm run dev:api`, `npm run dev:web` and `npm run dev:bot`.
+2. Copy .env.example to .env and set all required secrets.
+3. Run npm install.
+4. Run npm --workspace apps/api run db:generate and npm --workspace apps/api run db:migrate.
+5. Start API, web app and bot using npm run dev:api, npm run dev:web and npm run dev:bot.
+6. Local uploads require a reachable ClamAV service; Office preview requires the isolated converter service. The production Compose stack starts both.
 
 ## Production deployment
 
+Follow docs/DEPLOYMENT.md. The production stack expects an encrypted persistent volume mounted at the paths configured by DATABASE_STORAGE_PATH and PRIVATE_STORAGE_PATH. It includes PostgreSQL, ClamAV, the isolated converter, API, Telegram bot, Mini App and Caddy HTTPS.
+
 1. Use a Linux host with Docker Engine and Docker Compose plugin.
-2. Point a DNS A record for `APP_DOMAIN` to the server.
-3. Create `.env` from `.env.example` and set strong unique database credentials, Telegram bot token, the public HTTPS URL and numeric Super Admin Telegram ID(s).
-4. Change the repository visibility to **Private** in GitHub. The repository has previously been public; never commit secrets or private files.
-5. Run `docker compose --env-file .env -f infra/docker-compose.yml up -d --build`.
-6. Set the Telegram bot's Mini App URL to the HTTPS domain.
-7. Verify `https://APP_DOMAIN/health` and `https://APP_DOMAIN/health/ready`.
+2. Attach/mount persistent storage and prepare its ownership for the container UIDs.
+3. Create .env from .env.example; use unique strong secrets.
+4. Change the GitHub repository visibility to Private before real documents are stored.
+5. Run docker compose --env-file .env -f infra/docker-compose.yml config.
+6. Run docker compose --env-file .env -f infra/docker-compose.yml up -d --build.
+7. Verify /health and /health/ready, then configure the Telegram Mini App URL.
+8. Test the EICAR antivirus test file, file grants/revocations, all supported preview types, backups and restore verification before production use.
 
 ## Security and operational limits
 
-- Only validated Telegram initData is accepted; never trust a Telegram ID sent in a JSON body as identity proof.
-- Files are not served by Nginx/Caddy as static content. API streams are private and authorization-checked.
-- Storage and PostgreSQL use persistent Docker volumes. Back up both database and private file volume, and test restores before production use.
-- Keep `.env`, database dumps, uploaded documents and backups out of Git.
-- Set a conservative `MAX_UPLOAD_MB`; large Office documents can require additional memory and CPU during conversion.
-- Malware scanning and a separately isolated Office conversion worker are not yet integrated. Do not treat arbitrary untrusted Office files as production-safe until those controls and resource limits are deployed.
+- ClamAV scanner errors fail closed: an upload is not stored unless scanning returns clean.
+- The ClamAV container needs substantial memory; reserve about 4 GiB for it. See docs/DEPLOYMENT.md before choosing a small VM.
+- The converter has no mount of the private file volume and no external network route, but it still processes untrusted Office documents. Keep it patched and monitor resource usage.
+- Oracle Cloud Block Volumes are encrypted at rest by default. Application-level file encryption is not implemented; for other hosting providers, use encrypted disks/volumes and encrypted off-site backups.
 - Configure host firewall, SSH key-only access, OS security updates, monitoring and off-site encrypted backups.
-- A free VM does not provide an uptime guarantee. Size the host based on actual upload size, concurrent viewers and conversion load.
+- A free VM does not provide an uptime guarantee. Size the host based on concurrent viewers, conversion load and upload sizes.
+- CI success is not a penetration test or a substitute for live EICAR, authorization, preview and restore acceptance tests.
 
 ## API
 
-- `GET /health`, `GET /health/ready`
-- `GET /api/me`, `GET /api/files`
-- `GET /api/files/:id/ticket`, `GET /api/media/:id` (15-minute signed ticket; supports byte ranges)
-- `GET /api/files/:id/stream` (authenticated fallback)
-- `POST /api/admin/files`, `PATCH /api/admin/files/:id`, `DELETE /api/admin/files/:id`
-- `GET /api/admin/files`, `GET /api/admin/users`, `GET /api/admin/audit`
-- `POST /api/admin/users/allow`, `POST /api/admin/users/:telegramId/revoke`
-- `POST /api/admin/files/:fileId/grant/:telegramId`, `DELETE /api/admin/files/:fileId/grant/:telegramId`
+- GET /health, GET /health/ready
+- GET /api/me, GET /api/files
+- GET /api/files/:id/ticket, GET /api/media/:id (15-minute signed ticket; supports byte ranges)
+- GET /api/files/:id/stream (authenticated fallback)
+- POST /api/admin/files, PATCH /api/admin/files/:id, DELETE /api/admin/files/:id
+- GET /api/admin/files, GET /api/admin/users, GET /api/admin/audit
+- POST /api/admin/users/allow, POST /api/admin/users/:telegramId/revoke
+- POST /api/admin/files/:fileId/grant/:telegramId, DELETE /api/admin/files/:fileId/grant/:telegramId
 
-Protected API requests require `Authorization: tma <Telegram.WebApp.initData>`. Media preview uses short-lived HMAC tickets in file-scoped HttpOnly cookies; the API checks account status and current file grants for every media request, including byte-range requests. Run `bash infra/backup.sh` periodically and copy backups off the server.
+Protected API requests require Authorization: tma <Telegram.WebApp.initData>. Run bash infra/backup.sh for backups and bash infra/verify-backup.sh <timestamp> to restore-test a backup pair.
