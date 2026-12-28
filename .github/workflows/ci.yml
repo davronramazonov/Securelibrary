@@ -36,6 +36,7 @@ jobs:
       - run: npm --workspace apps/bot run build
       - run: npm --workspace apps/web run build
       - run: node --check apps/converter/server.mjs
+      - run: node --check apps/api/src/clamav.ts
       - name: Validate Docker Compose configuration
         env:
           APP_DOMAIN: library.example.com
