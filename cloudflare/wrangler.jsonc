@@ -10,5 +10,5 @@
     "not_found_handling": "single-page-application"
   },
   "r2_buckets": [{ "binding": "Files", "bucket_name": "securelibrary-files" }],
-  "d1_databases": [{ "binding": "securelibrary-db", "database_name": "securelibrary-db", "database_id": "PASTE_YOUR_D1_DATABASE_ID_HERE" }]
+  "d1_databases": [{ "binding": "securelibrary-db", "database_name": "securelibrary-db", "database_id": "40048a15-0762-4b81-8c80-575d07ee1cd9" }]
 }
