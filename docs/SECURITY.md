@@ -11,7 +11,7 @@
 ## File handling
 - Never expose the storage volume as a static web directory.
 - The API performs file extension and basic signature checks, then scans the complete upload through ClamAV INSTREAM before writing it to private storage. Scanner errors fail closed: upload is rejected if ClamAV is unavailable.
-- ClamAV is on a dedicated internal Docker network, has no published host port, persists its signature database, and updates signatures through FreshClam.
+- ClamAV is on a dedicated Docker network, has no published host port, persists its signature database, and needs outbound internet access for FreshClam signature updates. Only the API and ClamAV join this scanner network.
 - ClamAV is signature-based malware detection, not a guarantee that every malicious file will be detected. Password-protected or malformed files and zero-day malware remain risks. Keep the scanner updated and review its logs.
 - Office conversion is delegated to a separate non-root converter container. It has a read-only root filesystem, a bounded temporary filesystem, no added Linux capabilities, no-new-privileges, CPU/memory/process limits and an internal network with no external route. It receives only the source document bytes; it does not mount the private storage or database.
 - Conversion time and memory are bounded. Treat conversion failures as rejected previews; never bypass the scan or conversion controls.
