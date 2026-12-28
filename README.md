@@ -2,61 +2,62 @@
 
 Telegram Mini App for private, permission-controlled document viewing.
 
-## Security model
+## Current functionality
 
-- **Default deny:** every Telegram user is denied until explicitly granted access.
-- Telegram identity is taken only from validated Telegram Mini App `initData`; never trust a client-supplied Telegram ID.
-- Super admins are bootstrapped with `SUPER_ADMIN_IDS`.
-- Files are stored outside the public web root in private storage.
-- The API checks the user's active status and per-file grant on every stream request.
-- No public file URLs or download endpoint are provided.
+- Telegram Mini App signature and freshness validation on every protected API request.
+- Default-deny user access, Super Admin bootstrap via `SUPER_ADMIN_IDS`.
+- Super Admin can activate/block users; Admin and Super Admin can upload, publish/hide, delete and grant/revoke file access.
+- Private disk storage outside the public web root; no public storage URLs.
+- Authorized preview endpoint checks user status and file grants on every request.
+- HTTP byte-range support for audio/video and PDF preview delivery.
+- PDF, image, audio and video preview; Office formats are converted to PDF using LibreOffice in the API container.
+- Audit event records for administrative actions.
+- Docker Compose deployment with PostgreSQL, API, bot, web app and automatic HTTPS via Caddy.
 
-> Streaming/preview reduces casual copying but cannot prevent screenshots, screen recording, or photographing a display. Do not promise copy-proof protection.
+> Important: browser-based viewing cannot prevent screenshots, screen recording, photographing the screen, or a determined user saving streamed bytes. The app removes ordinary download controls; it is not DRM.
 
 ## Stack
 
-- React + Vite + TypeScript Mini App
-- Node.js + Fastify API
-- PostgreSQL + Prisma
-- Telegram Bot API (grammY)
-- Private local storage in development; use private object storage in production.
+React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, Docker Compose, Caddy and LibreOffice.
 
-## Setup
+## Local development
 
-1. Install Node.js 20+ and PostgreSQL.
-2. Copy `.env.example` to `.env` and set `DATABASE_URL`, `BOT_TOKEN`, `WEB_APP_URL`, and your numeric Telegram ID in `SUPER_ADMIN_IDS`.
-3. Run `npm install`.
-4. Run `npm run db:generate` then `npm run db:migrate`.
-5. Run API, web app, and bot in separate terminals with `npm run dev:api`, `npm run dev:web`, and `npm run dev:bot`.
+1. Install Node.js 22+ and PostgreSQL.
+2. Copy `.env.example` to `.env`.
+3. Set `BOT_TOKEN`, `WEB_APP_URL`, `SUPER_ADMIN_IDS` and `DATABASE_URL`.
+4. Run `npm install`.
+5. Run `npm run db:generate` and `npm run db:migrate`.
+6. Start the API, web app and bot using `npm run dev:api`, `npm run dev:web` and `npm run dev:bot`.
 
-## Current starter scope
+## Production deployment
 
-The repository establishes the secure architecture and authentication boundary. The document viewer, admin CRUD screens, upload/conversion pipeline for Office formats, production object storage, rate limiting, audit UI, and deployment configuration are subsequent implementation milestones. Until those are implemented and tested, do not put sensitive files into this system.
+1. Use a Linux host with Docker Engine and Docker Compose plugin.
+2. Point a DNS A record for `APP_DOMAIN` to the server.
+3. Create `.env` from `.env.example` and set strong unique database credentials, Telegram bot token, the public HTTPS URL and numeric Super Admin Telegram ID(s).
+4. Change the repository visibility to **Private** in GitHub. The repository has previously been public; never commit secrets or private files.
+5. Run `docker compose --env-file .env -f infra/docker-compose.yml up -d --build`.
+6. Set the Telegram bot's Mini App URL to the HTTPS domain.
+7. Verify `https://APP_DOMAIN/health` and `https://APP_DOMAIN/health/ready`.
 
+## Security and operational limits
 
-## API endpoints currently scaffolded
+- Only validated Telegram initData is accepted; never trust a Telegram ID sent in a JSON body as identity proof.
+- Files are not served by Nginx/Caddy as static content. API streams are private and authorization-checked.
+- Storage and PostgreSQL use persistent Docker volumes. Back up both database and private file volume, and test restores before production use.
+- Keep `.env`, database dumps, uploaded documents and backups out of Git.
+- Set a conservative `MAX_UPLOAD_MB`; large Office documents can require additional memory and CPU during conversion.
+- LibreOffice conversion runs inside the API container. For high-risk, untrusted Office files, use a separately isolated conversion worker with CPU/memory/process limits and malware scanning before production.
+- Configure host firewall, SSH key-only access, OS security updates, monitoring and off-site encrypted backups.
+- A free VM does not provide an uptime guarantee. Size the host based on actual upload size, concurrent viewers and conversion load.
 
-- `GET /health` — health check.
-- `GET /api/me` — authenticated Telegram account and role.
-- `GET /api/files` — published files visible to the current account.
-- `POST /api/admin/users/allow` — Super Admin activates a Telegram ID; JSON: `{"telegramId":"123456789"}`.
-- `POST /api/admin/users/:telegramId/revoke` — Super Admin blocks an account.
-- `POST /api/admin/files/:fileId/grant/:telegramId` — Admin/Super Admin grants one published file.
-- `DELETE /api/admin/files/:fileId/grant/:telegramId` — Admin/Super Admin removes one file grant.
-- `GET /api/files/:id/stream` — authorization is checked, but currently returns `501 PREVIEW_NOT_CONFIGURED` until private storage and preview conversion are implemented.
+## API
 
-All protected API calls require `Authorization: tma <Telegram.WebApp.initData>`. The API validates the Telegram signature and freshness window. Never send a Telegram ID as proof of identity.
+- `GET /health`, `GET /health/ready`
+- `GET /api/me`, `GET /api/files`
+- `GET /api/files/:id/stream`
+- `POST /api/admin/files`, `PATCH /api/admin/files/:id`, `DELETE /api/admin/files/:id`
+- `GET /api/admin/files`, `GET /api/admin/users`, `GET /api/admin/audit`
+- `POST /api/admin/users/allow`, `POST /api/admin/users/:telegramId/revoke`
+- `POST /api/admin/files/:fileId/grant/:telegramId`, `DELETE /api/admin/files/:fileId/grant/:telegramId`
 
-## Next implementation milestones
-
-1. Admin UI for allowlisting Telegram IDs and managing file grants.
-2. Private upload/storage service and metadata validation.
-3. Preview pipeline: Office documents to safe PDF/HTML previews; PDF.js for PDFs; image/audio/video streaming with HTTP range support.
-4. Audit log viewer, rate limits, malware scanning, backups, and deployment hardening.
-
-## Important deployment notes
-
-- Change the repository visibility to **Private** in GitHub Settings. This source repository is currently public.
-- Use HTTPS for the Mini App and API.
-- Keep bot tokens and database credentials only in environment variables/secrets.
-- Configure a reverse proxy and private persistent storage. Never expose the storage directory as static content.
+Protected requests require `Authorization: tma <Telegram.WebApp.initData>`.
