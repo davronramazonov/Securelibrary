@@ -43,6 +43,12 @@ jobs:
           POSTGRES_PASSWORD: test-password-123456
           BOT_TOKEN: test-bot-token
           STREAM_TOKEN_SECRET: test-stream-secret-at-least-32-characters-long
+          CONVERTER_SHARED_SECRET: test-converter-secret-at-least-32-characters-long
+          DATABASE_STORAGE_PATH: ./ci-database
+          PRIVATE_STORAGE_PATH: ./ci-files
+          CONVERTER_SHARED_SECRET: test-converter-secret-at-least-32-characters-long
+          DATABASE_STORAGE_PATH: ./ci-database
+          PRIVATE_STORAGE_PATH: ./ci-files
           WEB_APP_URL: https://library.example.com
           SUPER_ADMIN_IDS: "123456789"
         run: docker compose -f infra/docker-compose.yml config --quiet
