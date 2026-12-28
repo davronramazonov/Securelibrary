@@ -51,7 +51,7 @@ jobs:
           SUPER_ADMIN_IDS: "123456789"
         run: docker compose -f infra/docker-compose.yml config --quiet
       - name: Validate backup and restore script syntax
-        run: bash -n infra/backup.sh infra/verify-backup.sh
+        run: bash -n infra/backup.sh infra/verify-backup.sh infra/check-antivirus.sh
       - name: Validate Caddy configuration
         env:
           APP_DOMAIN: library.example.com
