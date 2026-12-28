@@ -13,3 +13,11 @@ uploads
 backups
 *.log
 .DS_Store
+
+database
+ci-database
+ci-files
+private-storage
+backups
+*.dump
+*.tar.gz
