@@ -1,1 +1,16 @@
-{"name":"securelibrary-cloudflare-worker","private":true,"version":"1.0.0","scripts":{"dev":"wrangler dev","deploy":"wrangler deploy","db:init":"wrangler d1 execute securelibrary-db --remote --file=./schema.sql"},"devDependencies":{"@cloudflare/workers-types":"^4.20261229.0","typescript":"^5.9.3","wrangler":"^4.50.0"}}
+{
+  "name": "securelibrary-cloudflare-worker",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute securelibrary-db --remote --file=./schema.sql",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20261229.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.50.0"
+  }
+}
