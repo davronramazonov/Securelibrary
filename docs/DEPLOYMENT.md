@@ -29,7 +29,7 @@ The Compose file bind-mounts these directories into PostgreSQL and the API. Keep
 
 ## 3. Configure secrets
 
-Clone the private repository on the server and create .env:
+Add a read-only GitHub deploy key for this server (or authenticate with GitHub CLI), then clone the private repository and create .env:
 
 ~~~sh
 git clone https://github.com/davronramazonov/Securelibrary.git
