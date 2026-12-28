@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import PdfReader from "./PdfReader.js";
 
 declare global {
   interface Window {
@@ -226,6 +227,6 @@ export default function App() {
       </section>
     </div>}
     <footer>Secure Library · Kirish faqat Telegram orqali tasdiqlangan hisoblar uchun.</footer>
-    {viewer && <div className="viewer-backdrop" onClick={() => setViewer(null)}><section className="viewer" onClick={e => e.stopPropagation()}><div className="viewer-head"><strong>{viewer.file.title}</strong><button onClick={() => setViewer(null)}>Yopish ×</button></div><div className="viewer-body">{viewer.kind === "image" ? <img src={viewer.url} alt={viewer.file.title}/> : viewer.kind === "video" ? <video src={viewer.url} controls controlsList="nodownload" playsInline/> : viewer.kind === "audio" ? <audio src={viewer.url} controls controlsList="nodownload"/> : <iframe src={viewer.url + "#toolbar=0&navpanes=0"} title={viewer.file.title}/>}</div></section></div>}
+    {viewer && <div className="viewer-backdrop" onClick={() => setViewer(null)}><section className="viewer" onClick={e => e.stopPropagation()}><div className="viewer-head"><strong>{viewer.file.title}</strong><button onClick={() => setViewer(null)}>Yopish ×</button></div><div className="viewer-body">{viewer.kind === "image" ? <img src={viewer.url} alt={viewer.file.title}/> : viewer.kind === "video" ? <video src={viewer.url} controls controlsList="nodownload" playsInline/> : viewer.kind === "audio" ? <audio src={viewer.url} controls controlsList="nodownload"/> : <PdfReader url={viewer.url}/>}</div></section></div>}
   </main>;
 }
