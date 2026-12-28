@@ -18,3 +18,16 @@ jobs:
       - run: npm --workspace apps/api test
       - run: npm --workspace apps/bot run build
       - run: npm --workspace apps/web run build
+      - name: Validate Docker Compose configuration
+        env:
+          APP_DOMAIN: library.example.com
+          POSTGRES_DB: securelibrary
+          POSTGRES_USER: securelibrary
+          POSTGRES_PASSWORD: test-password-123456
+          BOT_TOKEN: test-bot-token
+          STREAM_TOKEN_SECRET: test-stream-secret-at-least-32-characters-long
+          WEB_APP_URL: https://library.example.com
+          SUPER_ADMIN_IDS: "123456789"
+        run: docker compose -f infra/docker-compose.yml config --quiet
+      - name: Validate backup script syntax
+        run: bash -n infra/backup.sh
