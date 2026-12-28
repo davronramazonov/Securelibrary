@@ -30,12 +30,17 @@ app.decorate("authenticate", async (request: any, reply: any) => {
     const superAdmins = (process.env.SUPER_ADMIN_IDS ?? "").split(",").map(v => v.trim()).filter(Boolean);
 
     let user = await prisma.user.findUnique({ where: { telegramId: id } });
-    if (!user && superAdmins.includes(id)) {
-      user = await prisma.user.create({
-        data: { telegramId: id, username: telegramUser.username, firstName: telegramUser.first_name, lastName: telegramUser.last_name, role: UserRole.SUPER_ADMIN, status: UserStatus.ACTIVE },
+    if (superAdmins.includes(id)) {
+      user = await prisma.user.upsert({
+        where: { telegramId: id },
+        create: { telegramId: id, username: telegramUser.username, firstName: telegramUser.first_name, lastName: telegramUser.last_name, role: UserRole.SUPER_ADMIN, status: UserStatus.ACTIVE },
+        update: { role: UserRole.SUPER_ADMIN, status: UserStatus.ACTIVE },
       });
     }
-    if (!user) return reply.code(403).send({ error: "ACCESS_DENIED", message: "Admin hali sizga ruxsat bermagan." });
+    if (!user) {
+      request.log.warn({ telegramId: id }, "Access denied: user is not allowlisted");
+      return reply.code(403).send({ error: "ACCESS_DENIED", message: "Admin hali sizga ruxsat bermagan." });
+    }
     if (user.status !== UserStatus.ACTIVE) return reply.code(403).send({ error: "ACCESS_DENIED", message: "Hisob faol emas." });
 
     request.authUser = { id: user.id, telegramId: user.telegramId, role: user.role, status: user.status };
@@ -45,6 +50,37 @@ app.decorate("authenticate", async (request: any, reply: any) => {
 });
 
 app.get("/health", async () => ({ ok: true, service: "securelibrary-api" }));
+
+app.get("/health/ready", async (_request, reply) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return { ok: true, database: "connected" };
+  } catch {
+    return reply.code(503).send({ ok: false, database: "unavailable" });
+  }
+});
+
+app.get("/api/admin/users", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async (request: any) => {
+  const users = await prisma.user.findMany({
+    select: { id: true, telegramId: true, username: true, firstName: true, lastName: true, role: true, status: true, createdAt: true, _count: { select: { grants: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+  });
+  return users;
+});
+
+app.get("/api/admin/files", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async () => {
+  const files = await prisma.fileAsset.findMany({
+    select: { id: true, title: true, originalName: true, mimeType: true, sizeBytes: true, isPublished: true, createdAt: true, _count: { select: { grants: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+  });
+  return files.map(file => ({ ...file, sizeBytes: file.sizeBytes.toString() }));
+});
 
 app.get("/api/me", { preHandler: (app as any).authenticate }, async (request: any) => ({
   telegramId: request.authUser.telegramId,
