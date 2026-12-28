@@ -7,7 +7,7 @@ import { PrismaClient, UserRole, UserStatus } from "@prisma/client";
 import { validateTelegramInitData } from "./telegram-auth.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -183,10 +183,16 @@ async function previewPath(storageKey: string, extension: string) {
   const output = path.join(cacheDir, storageKey + ".pdf");
   try { await stat(output); }
   catch {
-    const profile = "file://" + path.join(cacheDir, "profile-" + randomUUID());
-    await execFileAsync("libreoffice", ["-env:UserInstallation=" + profile, "--headless", "--convert-to", "pdf", "--outdir", cacheDir, source], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
-    const generated = path.join(cacheDir, path.basename(source, path.extname(source)) + ".pdf");
-    if (generated !== output) await rename(generated, output);
+    const workDir = await mkdtemp(path.join(cacheDir, "convert-"));
+    const profile = "file://" + path.join(workDir, "profile");
+    const generated = path.join(workDir, path.basename(source, path.extname(source)) + ".pdf");
+    try {
+      await execFileAsync("libreoffice", ["-env:UserInstallation=" + profile, "--headless", "--convert-to", "pdf", "--outdir", workDir, source], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+      await stat(generated);
+      await rename(generated, output);
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
     await stat(output);
   }
   return { path: output, mime: "application/pdf", name: "preview.pdf" };
@@ -337,6 +343,7 @@ app.delete("/api/admin/files/:fileId", {
   if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
   await prisma.fileAsset.delete({ where: { id: file.id } });
   await unlink(path.join(STORAGE_DIR, file.storageKey)).catch(() => undefined);
+  await unlink(path.join(STORAGE_DIR, ".preview-cache", file.storageKey + ".pdf")).catch(() => undefined);
   await audit(request.authUser.id, "FILE_DELETED", "FileAsset", file.id, request);
   return { ok: true };
 });
