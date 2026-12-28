@@ -24,7 +24,7 @@ React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, Docker Compose,
 
 1. Install Node.js 22+ and PostgreSQL.
 2. Copy `.env.example` to `.env`.
-3. Set `BOT_TOKEN`, `WEB_APP_URL`, `SUPER_ADMIN_IDS` and `DATABASE_URL`.
+3. Set `BOT_TOKEN`, `STREAM_TOKEN_SECRET` (at least 32 random characters), `WEB_APP_URL`, `APP_DOMAIN`, `SUPER_ADMIN_IDS`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
 4. Run `npm install`.
 5. Run `npm run db:generate` and `npm run db:migrate`.
 6. Start the API, web app and bot using `npm run dev:api`, `npm run dev:web` and `npm run dev:bot`.
@@ -60,4 +60,4 @@ React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, Docker Compose,
 - `POST /api/admin/users/allow`, `POST /api/admin/users/:telegramId/revoke`
 - `POST /api/admin/files/:fileId/grant/:telegramId`, `DELETE /api/admin/files/:fileId/grant/:telegramId`
 
-Protected requests require `Authorization: tma <Telegram.WebApp.initData>`.
+Protected API requests require `Authorization: tma <Telegram.WebApp.initData>`. Media preview URLs use short-lived signed tickets; the API checks account status and file grants for every media request, including byte-range requests. Run `bash infra/backup.sh` periodically and copy backups off the server.
