@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "securelibrary-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-29",
+  "workers_dev": true,
+  "r2_buckets": [{ "binding": "Files", "bucket_name": "securelibrary-files" }],
+  "d1_databases": [{ "binding": "securelibrary-db", "database_name": "securelibrary-db", "database_id": "PASTE_YOUR_D1_DATABASE_ID_HERE" }]
+}
