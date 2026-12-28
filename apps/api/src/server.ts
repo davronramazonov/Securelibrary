@@ -222,7 +222,7 @@ app.get("/api/files/:id/ticket", { preHandler: (app as any).authenticate }, asyn
   return { url: mediaPath, expiresInSeconds: 900 };
 });
 
-app.get("/api/media/:id", async (request: any, reply) => {
+app.get("/api/media/:id", { config: { rateLimit: { max: 3000, timeWindow: "1 minute" } } }, async (request: any, reply) => {
   const fileId = String(request.params.id);
   const cookieName = "sl_media_" + fileId;
   const cookieHeader = String(request.headers.cookie ?? "");
