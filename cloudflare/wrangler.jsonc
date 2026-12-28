@@ -1,4 +1,5 @@
 {
+  // Cloudflare Git integration: deploy from the repository root.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "securelibrary-api",
   "main": "src/index.ts",
