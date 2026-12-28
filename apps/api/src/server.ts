@@ -11,6 +11,9 @@ import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import dotenv from "dotenv";
+
+dotenv.config({ path: path.resolve(process.cwd(), "../../.env") });
 
 const prisma = new PrismaClient();
 const execFileAsync = promisify(execFile);
