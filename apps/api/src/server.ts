@@ -2,18 +2,19 @@ import Fastify from "fastify";
 import helmet from "@fastify/helmet";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
+import rateLimit from "@fastify/rate-limit";
 import { PrismaClient, UserRole, UserStatus } from "@prisma/client";
 import { validateTelegramInitData } from "./telegram-auth.js";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const prisma = new PrismaClient();
 const execFileAsync = promisify(execFile);
-const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
+const app = Fastify({ logger: true, bodyLimit: MAX_UPLOAD_BYTES + 2 * 1024 * 1024 });
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? "./private-storage");
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
 const allowedExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov"]);
@@ -40,11 +41,12 @@ await mkdir(STORAGE_DIR, { recursive: true });
 await app.register(helmet, { contentSecurityPolicy: false });
 await app.register(cors, {
   origin: process.env.WEB_APP_URL ? [process.env.WEB_APP_URL] : false,
-  methods: ["GET", "HEAD", "POST", "DELETE", "OPTIONS"],
+  methods: ["GET", "HEAD", "POST", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Authorization", "Content-Type", "Range"],
   exposedHeaders: ["Accept-Ranges", "Content-Length", "Content-Range", "Content-Disposition"],
 });
 await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 5 } });
+await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
 
 app.decorate("authenticate", async (request: any, reply: any) => {
   try {
@@ -99,7 +101,7 @@ async function authorizedFile(fileId: string, user: NonNullable<any>) {
 }
 
 function safeDownloadName(value: string) {
-  return value.replace(/[\\r\\n"]/g, "_").replace(/[^\\p{L}\\p{N}._ -]/gu, "_").slice(0, 180) || "document";
+  return value.replace(/[\\r\\n"]/g, "_").replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 180) || "document";
 }
 
 async function sendRangedFile(request: any, reply: any, filePath: string, mimeType: string, fileName: string) {
@@ -127,6 +129,23 @@ async function sendRangedFile(request: any, reply: any, filePath: string, mimeTy
   return reply.send(createReadStream(filePath, { start, end }));
 }
 
+function fileSignatureMatches(buffer: Buffer, extension: string) {
+  const starts = (...bytes: number[]) => bytes.every((byte, index) => buffer[index] === byte);
+  if (extension === ".pdf") return buffer.subarray(0, 5).toString() === "%PDF-";
+  if (extension === ".png") return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  if (extension === ".jpg" || extension === ".jpeg") return starts(0xff, 0xd8, 0xff);
+  if (extension === ".gif") return ["GIF87a", "GIF89a"].includes(buffer.subarray(0, 6).toString());
+  if (extension === ".webp") return buffer.subarray(0, 4).toString() === "RIFF" && buffer.subarray(8, 12).toString() === "WEBP";
+  if ([".doc", ".xls", ".ppt"].includes(extension)) return starts(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
+  if ([".docx", ".xlsx", ".pptx"].includes(extension)) return buffer.subarray(0, 2).toString() === "PK";
+  if (extension === ".wav") return buffer.subarray(0, 4).toString() === "RIFF" && buffer.subarray(8, 12).toString() === "WAVE";
+  if (extension === ".ogg") return buffer.subarray(0, 4).toString() === "OggS";
+  if (extension === ".mp3") return buffer.subarray(0, 3).toString() === "ID3" || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
+  if ([".m4a", ".mp4", ".mov"].includes(extension)) return buffer.subarray(4, 8).toString() === "ftyp";
+  if (extension === ".webm") return starts(0x1a, 0x45, 0xdf, 0xa3);
+  return false;
+}
+
 async function previewPath(storageKey: string, extension: string) {
   const source = path.join(STORAGE_DIR, storageKey);
   if (extension === ".pdf") return { path: source, mime: "application/pdf", name: "preview.pdf" };
@@ -141,7 +160,7 @@ async function previewPath(storageKey: string, extension: string) {
     const profile = "file://" + path.join(cacheDir, "profile-" + randomUUID());
     await execFileAsync("libreoffice", ["-env:UserInstallation=" + profile, "--headless", "--convert-to", "pdf", "--outdir", cacheDir, source], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
     const generated = path.join(cacheDir, path.basename(source, path.extname(source)) + ".pdf");
-    if (generated !== output) await (await import("node:fs/promises")).rename(generated, output);
+    if (generated !== output) await rename(generated, output);
     await stat(output);
   }
   return { path: output, mime: "application/pdf", name: "preview.pdf" };
@@ -191,7 +210,7 @@ app.get("/api/admin/files", {
   preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
 }, async () => {
   const files = await prisma.fileAsset.findMany({
-    select: { id: true, title: true, originalName: true, mimeType: true, sizeBytes: true, isPublished: true, createdAt: true, _count: { select: { grants: true } } },
+    select: { id: true, title: true, originalName: true, mimeType: true, sizeBytes: true, isPublished: true, createdAt: true, _count: { select: { grants: true } }, grants: { select: { user: { select: { telegramId: true, username: true, firstName: true } } } } },
     orderBy: { createdAt: "desc" }, take: 500,
   });
   return files.map(file => ({ ...file, sizeBytes: file.sizeBytes.toString() }));
@@ -223,6 +242,7 @@ app.post("/api/admin/files", {
   }
   if (!buffer?.length || !originalName) return reply.code(400).send({ error: "FILE_REQUIRED" });
   if (buffer.length > MAX_UPLOAD_BYTES) return reply.code(413).send({ error: "FILE_TOO_LARGE" });
+  if (!fileSignatureMatches(buffer, extension)) return reply.code(415).send({ error: "FILE_CONTENT_MISMATCH", message: "Fayl turi va ichki formati mos kelmadi." });
   const storageKey = randomUUID() + extension;
   savedPath = path.join(STORAGE_DIR, storageKey);
   try {
@@ -277,6 +297,18 @@ app.post("/api/admin/users/allow", {
   return { user };
 });
 
+app.patch("/api/admin/users/:telegramId/role", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
+}, async (request: any, reply) => {
+  const role = request.body?.role;
+  if (![UserRole.USER, UserRole.ADMIN].includes(role)) return reply.code(400).send({ error: "INVALID_ROLE" });
+  const user = await prisma.user.findUnique({ where: { telegramId: String(request.params.telegramId) } });
+  if (!user || user.role === UserRole.SUPER_ADMIN) return reply.code(404).send({ error: "NOT_FOUND" });
+  const updated = await prisma.user.update({ where: { id: user.id }, data: { role }, select: { telegramId: true, role: true } });
+  await audit(request.authUser.id, "USER_ROLE_CHANGED", "User", user.id, request);
+  return updated;
+});
+
 app.post("/api/admin/users/:telegramId/revoke", {
   preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
 }, async (request: any, reply) => {
@@ -285,6 +317,17 @@ app.post("/api/admin/users/:telegramId/revoke", {
   await prisma.user.update({ where: { id: user.id }, data: { status: UserStatus.BLOCKED } });
   await audit(request.authUser.id, "USER_REVOKED", "User", user.id, request);
   return { ok: true };
+});
+
+app.get("/api/admin/files/:fileId/grants", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async (request: any, reply) => {
+  const file = await prisma.fileAsset.findUnique({
+    where: { id: String(request.params.fileId) },
+    select: { grants: { select: { user: { select: { telegramId: true, username: true, firstName: true } } } } },
+  });
+  if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
+  return file.grants.map(grant => grant.user);
 });
 
 app.post("/api/admin/files/:fileId/grant/:telegramId", {
