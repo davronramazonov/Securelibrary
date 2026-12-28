@@ -14,9 +14,9 @@ import { promisify } from "node:util";
 
 const prisma = new PrismaClient();
 const execFileAsync = promisify(execFile);
-const app = Fastify({ logger: true, bodyLimit: MAX_UPLOAD_BYTES + 2 * 1024 * 1024 });
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? "./private-storage");
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
+const app = Fastify({ logger: true, bodyLimit: MAX_UPLOAD_BYTES + 2 * 1024 * 1024 });
 const allowedExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov"]);
 const mimeByExtension: Record<string, string> = {
   ".pdf": "application/pdf", ".doc": "application/msword",
@@ -101,7 +101,7 @@ async function authorizedFile(fileId: string, user: NonNullable<any>) {
 }
 
 function safeDownloadName(value: string) {
-  return value.replace(/[\\r\\n"]/g, "_").replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 180) || "document";
+  return value.replace(/[\r\n"]/g, "_").replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 180) || "document";
 }
 
 async function sendRangedFile(request: any, reply: any, filePath: string, mimeType: string, fileName: string) {
@@ -117,7 +117,7 @@ async function sendRangedFile(request: any, reply: any, filePath: string, mimeTy
     reply.header("Content-Length", size);
     return reply.send(createReadStream(filePath));
   }
-  const match = /^bytes=(\\d*)-(\\d*)$/.exec(range);
+  const match = /^bytes=(\d*)-(\\d*)$/.exec(range);
   if (!match) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
   let start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
   let end = match[2] && match[1] ? Number(match[2]) : size - 1;
