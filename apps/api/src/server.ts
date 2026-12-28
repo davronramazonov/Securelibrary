@@ -4,22 +4,47 @@ import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import { PrismaClient, UserRole, UserStatus } from "@prisma/client";
 import { validateTelegramInitData } from "./telegram-auth.js";
+import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 const prisma = new PrismaClient();
-const app = Fastify({ logger: true, bodyLimit: 1024 * 1024 });
-
-await app.register(helmet, { contentSecurityPolicy: false });
-await app.register(cors, {
-  origin: process.env.WEB_APP_URL ? [process.env.WEB_APP_URL] : false,
-  methods: ["GET", "POST", "DELETE"],
-});
-await app.register(multipart, { limits: { fileSize: Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024 } });
+const execFileAsync = promisify(execFile);
+const app = Fastify({ logger: true, bodyLimit: 2 * 1024 * 1024 });
+const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? "./private-storage");
+const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
+const allowedExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov"]);
+const mimeByExtension: Record<string, string> = {
+  ".pdf": "application/pdf", ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".webp": "image/webp", ".gif": "image/gif", ".mp3": "audio/mpeg",
+  ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4",
+  ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+};
 
 declare module "fastify" {
   interface FastifyRequest {
     authUser?: { id: string; telegramId: string; role: UserRole; status: UserStatus };
   }
 }
+
+await mkdir(STORAGE_DIR, { recursive: true });
+await app.register(helmet, { contentSecurityPolicy: false });
+await app.register(cors, {
+  origin: process.env.WEB_APP_URL ? [process.env.WEB_APP_URL] : false,
+  methods: ["GET", "HEAD", "POST", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Authorization", "Content-Type", "Range"],
+  exposedHeaders: ["Accept-Ranges", "Content-Length", "Content-Range", "Content-Disposition"],
+});
+await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 5 } });
 
 app.decorate("authenticate", async (request: any, reply: any) => {
   try {
@@ -28,95 +53,22 @@ app.decorate("authenticate", async (request: any, reply: any) => {
     const telegramUser = validateTelegramInitData(initData, process.env.BOT_TOKEN ?? "");
     const id = String(telegramUser.id);
     const superAdmins = (process.env.SUPER_ADMIN_IDS ?? "").split(",").map(v => v.trim()).filter(Boolean);
-
     let user = await prisma.user.findUnique({ where: { telegramId: id } });
     if (superAdmins.includes(id)) {
       user = await prisma.user.upsert({
         where: { telegramId: id },
         create: { telegramId: id, username: telegramUser.username, firstName: telegramUser.first_name, lastName: telegramUser.last_name, role: UserRole.SUPER_ADMIN, status: UserStatus.ACTIVE },
-        update: { role: UserRole.SUPER_ADMIN, status: UserStatus.ACTIVE },
+        update: { role: UserRole.SUPER_ADMIN, status: UserStatus.ACTIVE, username: telegramUser.username, firstName: telegramUser.first_name, lastName: telegramUser.last_name },
       });
     }
-    if (!user) {
-      request.log.warn({ telegramId: id }, "Access denied: user is not allowlisted");
-      return reply.code(403).send({ error: "ACCESS_DENIED", message: "Admin hali sizga ruxsat bermagan." });
-    }
+    if (!user) return reply.code(403).send({ error: "ACCESS_DENIED", message: "Admin hali sizga ruxsat bermagan." });
     if (user.status !== UserStatus.ACTIVE) return reply.code(403).send({ error: "ACCESS_DENIED", message: "Hisob faol emas." });
-
     request.authUser = { id: user.id, telegramId: user.telegramId, role: user.role, status: user.status };
-  } catch {
+  } catch (error) {
+    request.log.warn({ err: error }, "Telegram authentication failed");
     return reply.code(401).send({ error: "UNAUTHORIZED", message: "Telegram autentifikatsiyasi tekshirilmadi." });
   }
 });
-
-app.get("/health", async () => ({ ok: true, service: "securelibrary-api" }));
-
-app.get("/health/ready", async (_request, reply) => {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    return { ok: true, database: "connected" };
-  } catch {
-    return reply.code(503).send({ ok: false, database: "unavailable" });
-  }
-});
-
-app.get("/api/admin/users", {
-  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
-}, async (request: any) => {
-  const users = await prisma.user.findMany({
-    select: { id: true, telegramId: true, username: true, firstName: true, lastName: true, role: true, status: true, createdAt: true, _count: { select: { grants: true } } },
-    orderBy: { createdAt: "desc" },
-    take: 500,
-  });
-  return users;
-});
-
-app.get("/api/admin/files", {
-  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
-}, async () => {
-  const files = await prisma.fileAsset.findMany({
-    select: { id: true, title: true, originalName: true, mimeType: true, sizeBytes: true, isPublished: true, createdAt: true, _count: { select: { grants: true } } },
-    orderBy: { createdAt: "desc" },
-    take: 500,
-  });
-  return files.map(file => ({ ...file, sizeBytes: file.sizeBytes.toString() }));
-});
-
-app.get("/api/me", { preHandler: (app as any).authenticate }, async (request: any) => ({
-  telegramId: request.authUser.telegramId,
-  role: request.authUser.role,
-}));
-
-app.get("/api/files", { preHandler: (app as any).authenticate }, async (request: any) => {
-  const user = request.authUser;
-  const where = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN
-    ? { isPublished: true }
-    : { isPublished: true, grants: { some: { userId: user.id } } };
-
-  const files = await prisma.fileAsset.findMany({
-    where,
-    select: { id: true, title: true, mimeType: true, sizeBytes: true, createdAt: true },
-    orderBy: { createdAt: "desc" },
-  });
-  return files.map(file => ({ ...file, sizeBytes: file.sizeBytes.toString() }));
-});
-
-// Stream route is intentionally a placeholder until private storage and preview conversion
-// are configured. It never returns a storage path or a public URL.
-app.get("/api/files/:id/stream", { preHandler: (app as any).authenticate }, async (request: any, reply) => {
-  const user = request.authUser;
-  const file = await prisma.fileAsset.findFirst({
-    where: {
-      id: request.params.id,
-      isPublished: true,
-      ...(user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN ? {} : { grants: { some: { userId: user.id } } }),
-    },
-    select: { id: true },
-  });
-  if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
-  return reply.code(501).send({ error: "PREVIEW_NOT_CONFIGURED", message: "Private storage va preview pipeline hali sozlanmagan." });
-});
-
 
 function requireRole(...roles: UserRole[]) {
   return async (request: any, reply: any) => {
@@ -126,30 +78,212 @@ function requireRole(...roles: UserRole[]) {
   };
 }
 
-// Super Admin can explicitly activate an ID. New users remain denied until this action.
+function canManage(role: UserRole) {
+  return role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
+}
+
+async function audit(actorId: string, action: string, targetType?: string, targetId?: string, request?: any) {
+  await prisma.auditEvent.create({ data: {
+    actorId, action, targetType, targetId,
+    ipAddress: request?.ip, userAgent: String(request?.headers?.["user-agent"] ?? "").slice(0, 500),
+  } });
+}
+
+async function authorizedFile(fileId: string, user: NonNullable<any>) {
+  return prisma.fileAsset.findFirst({
+    where: {
+      id: fileId, isPublished: true,
+      ...(canManage(user.role) ? {} : { grants: { some: { userId: user.id } } }),
+    },
+  });
+}
+
+function safeDownloadName(value: string) {
+  return value.replace(/[\\r\\n"]/g, "_").replace(/[^\\p{L}\\p{N}._ -]/gu, "_").slice(0, 180) || "document";
+}
+
+async function sendRangedFile(request: any, reply: any, filePath: string, mimeType: string, fileName: string) {
+  const info = await stat(filePath);
+  const size = info.size;
+  const range = request.headers.range as string | undefined;
+  reply.header("Content-Type", mimeType)
+    .header("Content-Disposition", `inline; filename="${safeDownloadName(fileName)}"`)
+    .header("X-Content-Type-Options", "nosniff")
+    .header("Cache-Control", "private, no-store")
+    .header("Accept-Ranges", "bytes");
+  if (!range) {
+    reply.header("Content-Length", size);
+    return reply.send(createReadStream(filePath));
+  }
+  const match = /^bytes=(\\d*)-(\\d*)$/.exec(range);
+  if (!match) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+  let start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  let end = match[2] && match[1] ? Number(match[2]) : size - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= size) {
+    return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+  }
+  end = Math.min(end, size - 1);
+  reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`).header("Content-Length", end - start + 1);
+  return reply.send(createReadStream(filePath, { start, end }));
+}
+
+async function previewPath(storageKey: string, extension: string) {
+  const source = path.join(STORAGE_DIR, storageKey);
+  if (extension === ".pdf") return { path: source, mime: "application/pdf", name: "preview.pdf" };
+  if ([".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov"].includes(extension)) {
+    return { path: source, mime: mimeByExtension[extension], name: "preview" + extension };
+  }
+  const cacheDir = path.join(STORAGE_DIR, ".preview-cache");
+  await mkdir(cacheDir, { recursive: true });
+  const output = path.join(cacheDir, storageKey + ".pdf");
+  try { await stat(output); }
+  catch {
+    const profile = "file://" + path.join(cacheDir, "profile-" + randomUUID());
+    await execFileAsync("libreoffice", ["-env:UserInstallation=" + profile, "--headless", "--convert-to", "pdf", "--outdir", cacheDir, source], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+    const generated = path.join(cacheDir, path.basename(source, path.extname(source)) + ".pdf");
+    if (generated !== output) await (await import("node:fs/promises")).rename(generated, output);
+    await stat(output);
+  }
+  return { path: output, mime: "application/pdf", name: "preview.pdf" };
+}
+
+app.get("/health", async () => ({ ok: true, service: "securelibrary-api" }));
+app.get("/health/ready", async (_request, reply) => {
+  try { await prisma.$queryRaw`SELECT 1`; return { ok: true, database: "connected" }; }
+  catch { return reply.code(503).send({ ok: false, database: "unavailable" }); }
+});
+
+app.get("/api/me", { preHandler: (app as any).authenticate }, async (request: any) => ({
+  telegramId: request.authUser.telegramId, role: request.authUser.role,
+}));
+
+app.get("/api/files", { preHandler: (app as any).authenticate }, async (request: any) => {
+  const user = request.authUser;
+  const files = await prisma.fileAsset.findMany({
+    where: { isPublished: true, ...(canManage(user.role) ? {} : { grants: { some: { userId: user.id } } }) },
+    select: { id: true, title: true, mimeType: true, sizeBytes: true, createdAt: true },
+    orderBy: { createdAt: "desc" },
+  });
+  return files.map(file => ({ ...file, sizeBytes: file.sizeBytes.toString() }));
+});
+
+app.get("/api/files/:id/stream", { preHandler: (app as any).authenticate }, async (request: any, reply) => {
+  const file = await authorizedFile(String(request.params.id), request.authUser);
+  if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
+  try {
+    const ext = path.extname(file.originalName).toLowerCase();
+    const preview = await previewPath(file.storageKey, ext);
+    return await sendRangedFile(request, reply, preview.path, preview.mime, preview.name);
+  } catch (error) {
+    request.log.error({ err: error, fileId: file.id }, "Preview generation failed");
+    return reply.code(415).send({ error: "PREVIEW_FAILED", message: "Bu faylni ko‘rish uchun preview yaratib bo‘lmadi." });
+  }
+});
+
+app.get("/api/admin/users", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async () => prisma.user.findMany({
+  select: { id: true, telegramId: true, username: true, firstName: true, lastName: true, role: true, status: true, createdAt: true, _count: { select: { grants: true } } },
+  orderBy: { createdAt: "desc" }, take: 500,
+}));
+
+app.get("/api/admin/files", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async () => {
+  const files = await prisma.fileAsset.findMany({
+    select: { id: true, title: true, originalName: true, mimeType: true, sizeBytes: true, isPublished: true, createdAt: true, _count: { select: { grants: true } } },
+    orderBy: { createdAt: "desc" }, take: 500,
+  });
+  return files.map(file => ({ ...file, sizeBytes: file.sizeBytes.toString() }));
+});
+
+app.post("/api/admin/files", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async (request: any, reply) => {
+  let title = "";
+  let published = false;
+  let savedPath = "";
+  let originalName = "";
+  let extension = "";
+  let buffer: Buffer | undefined;
+  for await (const part of request.parts()) {
+    if (part.type === "field") {
+      if (part.fieldname === "title") title = String(part.value).trim().slice(0, 180);
+      if (part.fieldname === "published") published = String(part.value) === "true";
+    } else if (part.type === "file") {
+      originalName = path.basename(String(part.filename ?? "file")).slice(0, 240);
+      extension = path.extname(originalName).toLowerCase();
+      if (!allowedExtensions.has(extension)) {
+        await part.toBuffer();
+        return reply.code(415).send({ error: "UNSUPPORTED_FILE_TYPE" });
+      }
+      buffer = await part.toBuffer();
+      if (part.file.truncated) return reply.code(413).send({ error: "FILE_TOO_LARGE" });
+    }
+  }
+  if (!buffer?.length || !originalName) return reply.code(400).send({ error: "FILE_REQUIRED" });
+  if (buffer.length > MAX_UPLOAD_BYTES) return reply.code(413).send({ error: "FILE_TOO_LARGE" });
+  const storageKey = randomUUID() + extension;
+  savedPath = path.join(STORAGE_DIR, storageKey);
+  try {
+    await writeFile(savedPath, buffer, { flag: "wx", mode: 0o600 });
+    const file = await prisma.fileAsset.create({ data: {
+      title: title || originalName, originalName, mimeType: mimeByExtension[extension],
+      sizeBytes: BigInt(buffer.length), storageKey, isPublished: published, uploadedById: request.authUser.id,
+    } });
+    await audit(request.authUser.id, "FILE_UPLOADED", "FileAsset", file.id, request);
+    return reply.code(201).send({ ...file, sizeBytes: file.sizeBytes.toString(), storageKey: undefined });
+  } catch (error) {
+    await unlink(savedPath).catch(() => undefined);
+    throw error;
+  }
+});
+
+app.patch("/api/admin/files/:fileId", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async (request: any, reply) => {
+  const body = request.body ?? {};
+  const data: { title?: string; isPublished?: boolean } = {};
+  if (typeof body.title === "string" && body.title.trim()) data.title = body.title.trim().slice(0, 180);
+  if (typeof body.isPublished === "boolean") data.isPublished = body.isPublished;
+  if (!Object.keys(data).length) return reply.code(400).send({ error: "NO_VALID_FIELDS" });
+  const file = await prisma.fileAsset.update({ where: { id: String(request.params.fileId) }, data, select: { id: true, title: true, isPublished: true } }).catch(() => null);
+  if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
+  await audit(request.authUser.id, "FILE_UPDATED", "FileAsset", file.id, request);
+  return file;
+});
+
+app.delete("/api/admin/files/:fileId", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async (request: any, reply) => {
+  const file = await prisma.fileAsset.findUnique({ where: { id: String(request.params.fileId) } });
+  if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
+  await prisma.fileAsset.delete({ where: { id: file.id } });
+  await unlink(path.join(STORAGE_DIR, file.storageKey)).catch(() => undefined);
+  await audit(request.authUser.id, "FILE_DELETED", "FileAsset", file.id, request);
+  return { ok: true };
+});
+
 app.post("/api/admin/users/allow", {
   preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
 }, async (request: any, reply) => {
   const telegramId = String(request.body?.telegramId ?? "").trim();
   if (!/^\\d{5,20}$/.test(telegramId)) return reply.code(400).send({ error: "INVALID_TELEGRAM_ID" });
   const user = await prisma.user.upsert({
-    where: { telegramId },
-    create: { telegramId, status: UserStatus.ACTIVE, role: UserRole.USER },
-    update: { status: UserStatus.ACTIVE },
-    select: { id: true, telegramId: true, status: true, role: true },
+    where: { telegramId }, create: { telegramId, status: UserStatus.ACTIVE, role: UserRole.USER },
+    update: { status: UserStatus.ACTIVE }, select: { id: true, telegramId: true, status: true, role: true },
   });
-  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "USER_ALLOWED", targetType: "User", targetId: user.id } });
+  await audit(request.authUser.id, "USER_ALLOWED", "User", user.id, request);
   return { user };
 });
 
 app.post("/api/admin/users/:telegramId/revoke", {
   preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
 }, async (request: any, reply) => {
-  const telegramId = String(request.params.telegramId);
-  const user = await prisma.user.findUnique({ where: { telegramId } });
+  const user = await prisma.user.findUnique({ where: { telegramId: String(request.params.telegramId) } });
   if (!user || user.role === UserRole.SUPER_ADMIN) return reply.code(404).send({ error: "NOT_FOUND" });
   await prisma.user.update({ where: { id: user.id }, data: { status: UserStatus.BLOCKED } });
-  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "USER_REVOKED", targetType: "User", targetId: user.id } });
+  await audit(request.authUser.id, "USER_REVOKED", "User", user.id, request);
   return { ok: true };
 });
 
@@ -162,10 +296,9 @@ app.post("/api/admin/files/:fileId/grant/:telegramId", {
   if (!file || !file.isPublished) return reply.code(404).send({ error: "PUBLISHED_FILE_NOT_FOUND" });
   await prisma.fileGrant.upsert({
     where: { userId_fileId: { userId: user.id, fileId: file.id } },
-    create: { userId: user.id, fileId: file.id },
-    update: {},
+    create: { userId: user.id, fileId: file.id }, update: {},
   });
-  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "FILE_ACCESS_GRANTED", targetType: "FileAsset", targetId: file.id } });
+  await audit(request.authUser.id, "FILE_ACCESS_GRANTED", "FileAsset", file.id, request);
   return { ok: true };
 });
 
@@ -175,12 +308,19 @@ app.delete("/api/admin/files/:fileId/grant/:telegramId", {
   const user = await prisma.user.findUnique({ where: { telegramId: String(request.params.telegramId) } });
   if (!user) return { ok: true };
   await prisma.fileGrant.deleteMany({ where: { userId: user.id, fileId: String(request.params.fileId) } });
-  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "FILE_ACCESS_REVOKED", targetType: "FileAsset", targetId: String(request.params.fileId) } });
+  await audit(request.authUser.id, "FILE_ACCESS_REVOKED", "FileAsset", String(request.params.fileId), request);
   return { ok: true };
 });
 
+app.get("/api/admin/audit", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async () => prisma.auditEvent.findMany({
+  include: { actor: { select: { telegramId: true, username: true } } },
+  orderBy: { createdAt: "desc" }, take: 200,
+}));
+
 const port = Number(process.env.API_PORT ?? 3000);
 await app.listen({ port, host: "0.0.0.0" });
-
-process.on("SIGINT", async () => { await app.close(); await prisma.$disconnect(); process.exit(0); });
-process.on("SIGTERM", async () => { await app.close(); await prisma.$disconnect(); process.exit(0); });
+async function shutdown() { await app.close(); await prisma.$disconnect(); }
+process.on("SIGINT", () => { void shutdown(); });
+process.on("SIGTERM", () => { void shutdown(); });
