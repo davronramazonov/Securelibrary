@@ -10,7 +10,7 @@ type FileItem = { id: string; title: string; originalName?: string; mimeType: st
 type UserItem = { id: string; telegramId: string; username?: string | null; firstName?: string | null; lastName?: string | null; role: string; status: string; createdAt: string };
 type AuditItem = { id: string; action: string; targetType?: string | null; targetId?: string | null; createdAt: string; actor?: { telegramId: string; username?: string | null } | null };
 
-const API = import.meta.env.VITE_API_URL ?? "";
+const API = (import.meta.env.VITE_API_URL ?? "").replace(/\\/$/, "");
 const formatSize = (bytes: string) => {
   const value = Number(bytes);
   if (value < 1024) return value + " B";
