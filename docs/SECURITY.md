@@ -10,6 +10,7 @@
 
 ## File handling
 - Never expose the storage volume as a static web directory.
+- The application does not encrypt each file before writing it to the Docker volume. Use encrypted host/block storage and encrypt off-server backups for confidential data.
 - Never store Telegram file URLs or public object URLs as authorization.
 - Restrict file size and extension, then compare the extension with a basic file signature before storing.
 - PDF, image, audio and video content is streamed inline. Office files are converted to PDF by LibreOffice running as an unprivileged user in the API container.
