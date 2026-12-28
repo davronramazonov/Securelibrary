@@ -46,7 +46,7 @@ React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, Docker Compose,
 - Storage and PostgreSQL use persistent Docker volumes. Back up both database and private file volume, and test restores before production use.
 - Keep `.env`, database dumps, uploaded documents and backups out of Git.
 - Set a conservative `MAX_UPLOAD_MB`; large Office documents can require additional memory and CPU during conversion.
-- LibreOffice conversion runs inside the API container. For high-risk, untrusted Office files, use a separately isolated conversion worker with CPU/memory/process limits and malware scanning before production.
+- Malware scanning and a separately isolated Office conversion worker are not yet integrated. Do not treat arbitrary untrusted Office files as production-safe until those controls and resource limits are deployed.
 - Configure host firewall, SSH key-only access, OS security updates, monitoring and off-site encrypted backups.
 - A free VM does not provide an uptime guarantee. Size the host based on actual upload size, concurrent viewers and conversion load.
 
@@ -54,7 +54,8 @@ React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, Docker Compose,
 
 - `GET /health`, `GET /health/ready`
 - `GET /api/me`, `GET /api/files`
-- `GET /api/files/:id/stream`
+- `GET /api/files/:id/ticket`, `GET /api/media/:id` (15-minute signed ticket; supports byte ranges)
+- `GET /api/files/:id/stream` (authenticated fallback)
 - `POST /api/admin/files`, `PATCH /api/admin/files/:id`, `DELETE /api/admin/files/:id`
 - `GET /api/admin/files`, `GET /api/admin/users`, `GET /api/admin/audit`
 - `POST /api/admin/users/allow`, `POST /api/admin/users/:telegramId/revoke`
