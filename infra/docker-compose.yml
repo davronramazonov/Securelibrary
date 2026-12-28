@@ -17,7 +17,7 @@ services:
     networks: [private]
 
   clamav:
-    image: clamav/clamav:stable-debian13-slim
+    image: clamav/clamav:stable_base-debian13-slim
     restart: unless-stopped
     environment:
       CLAMD_STARTUP_TIMEOUT: "1800"
