@@ -1,40 +1,65 @@
-# Self-hosted deployment (Oracle Cloud Always Free target)
+# Self-hosted deployment (Oracle Cloud VM target)
 
-This deployment profile is designed for a Linux VM with Docker Engine and Docker Compose.
+This stack uses Docker Compose, PostgreSQL, private persistent file storage, Fastify API, Telegram bot, React Mini App, Caddy HTTPS and LibreOffice preview conversion.
 
-## Required DNS and secrets
+## Before deployment
 
-Create an A record for the chosen domain pointing to the VM public IP. Open inbound TCP 80 and 443, and SSH only from trusted addresses.
+1. Use a Linux VM with Docker Engine and the Docker Compose plugin.
+2. Point an A record for the chosen domain to the VM public IP.
+3. Allow inbound TCP 80 and 443; restrict SSH (22) to trusted IP addresses.
+4. In GitHub, change this repository to **Private** before production use.
+5. Create the Telegram bot with BotFather and configure its Mini App URL after HTTPS is online.
 
-Create a server-side `.env` file (never commit it) with:
-- `APP_DOMAIN`
-- `POSTGRES_DB`
-- `POSTGRES_USER`
-- `POSTGRES_PASSWORD` (long random value)
-- `BOT_TOKEN`
-- `WEB_APP_URL=https://your-domain.example`
-- `VITE_API_URL=/`
-- `SUPER_ADMIN_IDS` (comma-separated numeric Telegram IDs)
-- `MAX_UPLOAD_MB`
+## Configure secrets
+
+On the server, clone the repository and create a private environment file:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+openssl rand -hex 24
+openssl rand -hex 32
+```
+
+Use the first generated value for `POSTGRES_PASSWORD` and the second for `STREAM_TOKEN_SECRET`. Fill these values in `.env`:
+
+- `APP_DOMAIN=library.example.com` (hostname only, no scheme)
+- `WEB_APP_URL=https://library.example.com` (exact HTTPS origin)
+- `VITE_API_URL=` (leave blank for same-origin API routing)
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
+- `BOT_TOKEN` (BotFather token)
+- `STREAM_TOKEN_SECRET` (at least 32 random characters)
+- `SUPER_ADMIN_IDS` (numeric Telegram ID; multiple IDs separated by commas)
+- `MAX_UPLOAD_MB` (default 100)
+
+Keep the database password alphanumeric when using the provided Compose URL template. Never commit `.env`, backups, or uploaded files.
 
 ## Launch
 
 From the repository root:
+
 ```sh
 docker compose --env-file .env -f infra/docker-compose.yml up -d --build
-```
-
-Apply Prisma migrations as a controlled release step:
-```sh
-docker compose --env-file .env -f infra/docker-compose.yml run --rm api npx prisma migrate deploy
-```
-
-Check service status:
-```sh
 docker compose --env-file .env -f infra/docker-compose.yml ps
 docker compose --env-file .env -f infra/docker-compose.yml logs --tail=100 api
 ```
 
-## Production warning
+The API container runs `prisma migrate deploy` before starting. Caddy obtains and renews TLS certificates automatically after DNS and firewall are correct.
 
-This repository's deployment topology is a self-hosting foundation, not a claim of completed production certification. Before storing real confidential files, complete the private upload and streaming implementation, file-signature validation, malware scanning, Office-to-preview conversion, admin UI, backup/restore tests, rate limiting, and an external security review. Oracle Always Free capacity and idle-instance policies can affect availability. Keep a separate encrypted backup.
+Verify `https://library.example.com/health` and `https://library.example.com/health/ready`. Then set the Telegram Mini App URL to the same HTTPS address and open the bot. The first request from an ID listed in `SUPER_ADMIN_IDS` bootstraps that account as Super Admin.
+
+## Backups
+
+Run a backup manually:
+
+```sh
+bash infra/backup.sh
+```
+
+The script saves a PostgreSQL dump and private file volume under `backups/` with restrictive file permissions. Local backups are **not encrypted by default**. Encrypt them before transferring off-server, store copies separately, and test restoration regularly. Do not rely on the VM disk as the only backup.
+
+## Important security limits
+
+The app uses default-deny access, validated Telegram initData, per-file grants, private storage, signed short-lived media tickets, range streaming, file-signature checks and audit events. Office documents are converted by LibreOffice running as an unprivileged user in the API container.
+
+Malware scanning and a separately isolated Office conversion worker are not yet integrated. Do not treat arbitrary untrusted Office files as production-safe until those controls, resource limits, restore tests and an independent security review are completed. Inline preview is not DRM: screenshots and screen recording cannot be fully prevented.
