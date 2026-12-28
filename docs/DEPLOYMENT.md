@@ -79,7 +79,7 @@ Then configure the Telegram bot's Mini App URL to the same HTTPS address and ope
 
 ## 5. Security services
 
-- ClamAV scans each uploaded file before it is written to private storage. Scanner traffic is on a private internal Docker network; port 3310 is not published.
+- ClamAV scans each uploaded file before it is written to private storage. Scanner traffic is on a dedicated Docker network with no host-published port; the ClamAV container needs outbound internet access for FreshClam signature updates.
 - Office conversion is performed by a separate non-root container. It has a read-only root filesystem, a temporary filesystem, dropped Linux capabilities, no-new-privileges, CPU/memory/process limits, and an internal network with no external route. It receives only the document bytes for the conversion; it does not mount the private document volume or database.
 - The API checks file grants and account status for each media request. Signed media cookies are short-lived and file-scoped.
 - Inline viewing is not DRM. Screenshots, screen recording, photographing the display and determined extraction of streamed bytes cannot be fully prevented.
@@ -104,4 +104,4 @@ The verification script decrypts if needed, restores the PostgreSQL dump into a 
 
 ## 7. Before real confidential data
 
-Run the first deployment with test documents. Confirm that a normal user cannot access a file until an explicit grant exists; revoke a grant and confirm subsequent media requests fail; upload the EICAR antivirus test file and confirm it is rejected; test PDF, Office, audio and video previews; and run the backup verification script. Do not treat CI build success as a substitute for these live acceptance tests.
+Run the first deployment with test documents. Run bash infra/check-antivirus.sh to verify the ClamAV EICAR detection; confirm a normal user cannot access a file until an explicit grant exists; revoke a grant and confirm subsequent media requests fail; test PDF, Office, audio and video previews; and run the backup verification script. Do not treat CI build success as a substitute for these live acceptance tests.
