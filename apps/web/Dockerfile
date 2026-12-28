@@ -10,7 +10,7 @@ ARG VITE_API_URL
 ENV VITE_API_URL=$VITE_API_URL
 RUN npm --workspace apps/web run build
 
-FROM nginx:1.27-alpine
+FROM nginx:stable-alpine
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 COPY infra/nginx-web.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
