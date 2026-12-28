@@ -1,62 +1,53 @@
-# Cloudflare deployment path
+# Cloudflare Worker deployment
 
-This is the Cloudflare Worker API implementation for the existing Secure Library Mini App. It uses the existing D1 binding named `securelibrary-db` and R2 binding named `Files`.
+This Worker is adapted to the D1 schema already present in the user's account:
+- users(telegram_id, username, first_name, role, status, created_at, updated_at)
+- files(id, name, object_key, mime_type, size_bytes, checksum, uploaded_by, status, created_at)
+- file_permissions(id, file_id, telegram_id, granted_by, status, created_at, updated_at)
+- audit_logs(id, actor_telegram_id, action, target_type, target_id, details, created_at)
 
-## Important limits before production
-- This Worker version enforces Telegram Mini App signature validation, active-user status, roles, file-level grants, private R2 reads, short-lived file-specific HttpOnly media tickets, range streaming and audit logs.
-- Upload limit is deliberately 25 MiB per file for this initial Cloudflare path.
-- **This Worker does not run ClamAV or Office-to-PDF conversion.** It checks filename extension and file signatures only. Do not upload confidential or untrusted files until a malware-scanning workflow and Office preview conversion service are added and tested. PDF, images, audio and video can be served; Office files are stored but their in-app PDF preview is not yet implemented.
-- Cloudflare Worker/D1/R2 deployment is not a like-for-like replacement for the Docker stack's ClamAV, isolated LibreOffice converter and PostgreSQL. Do not call this production-ready until the missing controls are addressed and acceptance tests pass.
+**Do not drop, reset, or recreate the existing D1 tables.** `schema.sql` adds indexes only.
 
-## 1. Bindings
-In the Worker dashboard, Settings → Bindings:
-- D1 database: variable name exactly `securelibrary-db`, select the existing database.
-- R2 bucket: variable name exactly `Files`, select `securelibrary-files`.
-The repository's `wrangler.jsonc` is a template; replace the D1 database_id with the real ID before using Wrangler CLI. Do not create duplicate buckets or databases.
+## Existing bindings
+Worker Settings → Bindings:
+- D1: binding name exactly `securelibrary-db`, select the existing D1 database.
+- R2: binding name exactly `Files`, select bucket `securelibrary-files`.
+Keep R2 public access and the public development URL disabled.
 
-## 2. Database
-Run the SQL in `schema.sql` once in the existing D1 database Console, or with Wrangler after setting database_id:
-```sh
-npx wrangler d1 execute securelibrary-db --remote --file=./schema.sql
-```
-This creates users, files, file_permissions and audit_logs. It does not delete existing data.
-
-## 3. Secrets and variables
-Worker Settings → Variables and Secrets. Add these as **Secrets**, not plaintext variables:
+## Secrets
+Worker Settings → Variables and Secrets. Add as Secrets:
 - `BOT_TOKEN`: Telegram bot token.
-- `SUPER_ADMIN_ID`: your numeric Telegram user ID (one ID only).
-- `STREAM_TOKEN_SECRET`: random secret, at least 32 characters.
+- `SUPER_ADMIN_ID`: your numeric Telegram ID.
+- `STREAM_TOKEN_SECRET`: random value of at least 32 characters.
+Optional secret: `TELEGRAM_WEBHOOK_SECRET`.
+Add normal variable `WEB_APP_URL` with the HTTPS URL of the Mini App.
 
-Add this as a normal variable:
-- `WEB_APP_URL`: your deployed Mini App HTTPS URL.
-Optional secret:
-- `TELEGRAM_WEBHOOK_SECRET`: random webhook secret.
+Never put these values in GitHub or source code.
 
-Never paste secrets into GitHub, source code, screenshots or chat.
-
-## 4. Deploy
-Connect the GitHub repository to this Worker or deploy from the worker folder:
+## Deploy
+Connect this repository to the existing Worker, with root directory `cloudflare`, or deploy from a computer with Wrangler:
 ```sh
 cd cloudflare
 npm install
 npx wrangler deploy
-```
-Worker entry point: `cloudflare/src/index.ts`. API base must be the same origin or set `VITE_API_URL` to the Worker URL when building the web app.
+``
+The Wrangler config is a template. Replace the placeholder D1 database_id with the real ID before CLI deployment. If you deploy from the dashboard using existing bindings, preserve those bindings.
 
-## 5. Telegram webhook
-After the Worker is deployed, set Telegram's webhook to:
-`https://YOUR-WORKER-DOMAIN/telegram/webhook`
-If using TELEGRAM_WEBHOOK_SECRET, supply the same secret in Telegram's setWebhook request as secret_token. Keep only one bot runtime active; stop the old long-polling bot.
+## Telegram
+After deployment set the bot webhook to `https://YOUR-WORKER-DOMAIN/telegram/webhook`. If you set TELEGRAM_WEBHOOK_SECRET, pass the same value as Telegram's webhook secret_token. Disable the old long-polling bot so two bot runtimes do not compete.
 
-## 6. Admin flow
-1. Open the Mini App as the Telegram account whose ID is SUPER_ADMIN_ID.
-2. Super Admin is bootstrapped automatically after valid Telegram initData.
-3. In the admin panel, allow a Telegram ID.
-4. Promote selected active users to ADMIN. Only Super Admin can do this.
-5. Upload a file, publish it, and grant access to active users.
-6. Revoke grants or block users at any time. Every administrative action is written to audit_logs.
+## Admin operations
+Open the Mini App from the Telegram account whose ID is SUPER_ADMIN_ID. Super Admin is created/activated automatically. The panel then allows:
+- activating a user by Telegram ID;
+- promoting an active user to ADMIN or changing them back to USER;
+- blocking a user;
+- uploading, hiding/publishing and deleting files;
+- granting and revoking file-specific access;
+- viewing the audit log.
 
-## Security notes
-- R2 public access must remain disabled. Do not enable the R2 public development URL or add a public custom domain to the bucket.
-- The Worker never returns R2 object URLs; media is streamed only after a signed, user-bound, file-specific cookie is validated and current permission is rechecked.
-- Screenshots, screen recording and capturing streamed bytes cannot be technically prevented by a web app.
+## Security and limitations
+- Default deny: unknown or blocked users cannot access the app; regular users see only files with an active grant.
+- R2 object URLs are never returned. Media uses a 10-minute HttpOnly cookie, and the Worker checks the user's current status and file grant on each stream request.
+- Upload is limited to 25 MiB and file extension/signature checks are performed.
+- **This Cloudflare Worker build does not include ClamAV malware scanning or Office-to-PDF conversion.** Do not upload confidential or untrusted documents until malware scanning and Office preview conversion are integrated and tested. PDF, images, audio and video streaming are supported; Office files are stored but not yet rendered as PDF in the Mini App.
+- Browser viewing cannot prevent screenshots, screen recordings or a determined user capturing displayed content.
