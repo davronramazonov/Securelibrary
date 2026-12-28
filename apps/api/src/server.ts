@@ -81,6 +81,68 @@ app.get("/api/files/:id/stream", { preHandler: (app as any).authenticate }, asyn
   return reply.code(501).send({ error: "PREVIEW_NOT_CONFIGURED", message: "Private storage va preview pipeline hali sozlanmagan." });
 });
 
+
+function requireRole(...roles: UserRole[]) {
+  return async (request: any, reply: any) => {
+    if (!request.authUser || !roles.includes(request.authUser.role)) {
+      return reply.code(403).send({ error: "FORBIDDEN", message: "Bu amal uchun huquq yetarli emas." });
+    }
+  };
+}
+
+// Super Admin can explicitly activate an ID. New users remain denied until this action.
+app.post("/api/admin/users/allow", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
+}, async (request: any, reply) => {
+  const telegramId = String(request.body?.telegramId ?? "").trim();
+  if (!/^\\d{5,20}$/.test(telegramId)) return reply.code(400).send({ error: "INVALID_TELEGRAM_ID" });
+  const user = await prisma.user.upsert({
+    where: { telegramId },
+    create: { telegramId, status: UserStatus.ACTIVE, role: UserRole.USER },
+    update: { status: UserStatus.ACTIVE },
+    select: { id: true, telegramId: true, status: true, role: true },
+  });
+  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "USER_ALLOWED", targetType: "User", targetId: user.id } });
+  return { user };
+});
+
+app.post("/api/admin/users/:telegramId/revoke", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
+}, async (request: any, reply) => {
+  const telegramId = String(request.params.telegramId);
+  const user = await prisma.user.findUnique({ where: { telegramId } });
+  if (!user || user.role === UserRole.SUPER_ADMIN) return reply.code(404).send({ error: "NOT_FOUND" });
+  await prisma.user.update({ where: { id: user.id }, data: { status: UserStatus.BLOCKED } });
+  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "USER_REVOKED", targetType: "User", targetId: user.id } });
+  return { ok: true };
+});
+
+app.post("/api/admin/files/:fileId/grant/:telegramId", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async (request: any, reply) => {
+  const user = await prisma.user.findUnique({ where: { telegramId: String(request.params.telegramId) } });
+  if (!user || user.status !== UserStatus.ACTIVE) return reply.code(404).send({ error: "ACTIVE_USER_NOT_FOUND" });
+  const file = await prisma.fileAsset.findUnique({ where: { id: String(request.params.fileId) } });
+  if (!file || !file.isPublished) return reply.code(404).send({ error: "PUBLISHED_FILE_NOT_FOUND" });
+  await prisma.fileGrant.upsert({
+    where: { userId_fileId: { userId: user.id, fileId: file.id } },
+    create: { userId: user.id, fileId: file.id },
+    update: {},
+  });
+  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "FILE_ACCESS_GRANTED", targetType: "FileAsset", targetId: file.id } });
+  return { ok: true };
+});
+
+app.delete("/api/admin/files/:fileId/grant/:telegramId", {
+  preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN, UserRole.ADMIN)],
+}, async (request: any) => {
+  const user = await prisma.user.findUnique({ where: { telegramId: String(request.params.telegramId) } });
+  if (!user) return { ok: true };
+  await prisma.fileGrant.deleteMany({ where: { userId: user.id, fileId: String(request.params.fileId) } });
+  await prisma.auditEvent.create({ data: { actorId: request.authUser.id, action: "FILE_ACCESS_REVOKED", targetType: "FileAsset", targetId: String(request.params.fileId) } });
+  return { ok: true };
+});
+
 const port = Number(process.env.API_PORT ?? 3000);
 await app.listen({ port, host: "0.0.0.0" });
 
