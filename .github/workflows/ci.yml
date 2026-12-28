@@ -38,6 +38,8 @@ jobs:
       - run: npm --workspace apps/api test
       - run: npm --workspace apps/bot run build
       - run: npm --workspace apps/web run build
+      - name: Type-check Cloudflare Worker
+        run: npm --workspace cloudflare run check
       - run: node --check apps/converter/server.mjs
       - name: Validate Docker Compose configuration
         env:
