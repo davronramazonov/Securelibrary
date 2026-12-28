@@ -5,6 +5,7 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { PrismaClient, UserRole, UserStatus } from "@prisma/client";
 import { validateTelegramInitData } from "./telegram-auth.js";
+import { isValidTelegramId, parseSingleByteRange } from "./validation.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { MalwareDetectedError, scanBufferWithClamAV } from "./clamav.js";
@@ -123,14 +124,9 @@ async function sendRangedFile(request: any, reply: any, filePath: string, mimeTy
     reply.header("Content-Length", size);
     return reply.send(createReadStream(filePath));
   }
-  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-  if (!match) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
-  let start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
-  let end = match[2] && match[1] ? Number(match[2]) : size - 1;
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= size) {
-    return reply.code(416).header("Content-Range", `bytes */${size}`).send();
-  }
-  end = Math.min(end, size - 1);
+  const parsedRange = parseSingleByteRange(range, size);
+  if (!parsedRange) return reply.code(416).header("Content-Range", `bytes */${size}`).send();
+  const { start, end } = parsedRange;
   reply.code(206).header("Content-Range", `bytes ${start}-${end}/${size}`).header("Content-Length", end - start + 1);
   return reply.send(createReadStream(filePath, { start, end }));
 }
@@ -377,7 +373,7 @@ app.post("/api/admin/users/allow", {
   preHandler: [(app as any).authenticate, requireRole(UserRole.SUPER_ADMIN)],
 }, async (request: any, reply) => {
   const telegramId = String(request.body?.telegramId ?? "").trim();
-  if (!/^\d{5,20}$/.test(telegramId)) return reply.code(400).send({ error: "INVALID_TELEGRAM_ID" });
+  if (!isValidTelegramId(telegramId)) return reply.code(400).send({ error: "INVALID_TELEGRAM_ID" });
   const user = await prisma.user.upsert({
     where: { telegramId }, create: { telegramId, status: UserStatus.ACTIVE, role: UserRole.USER },
     update: { status: UserStatus.ACTIVE }, select: { id: true, telegramId: true, status: true, role: true },
