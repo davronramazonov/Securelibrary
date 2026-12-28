@@ -61,4 +61,4 @@ React + Vite + TypeScript, Fastify, PostgreSQL + Prisma, grammY, Docker Compose,
 - `POST /api/admin/users/allow`, `POST /api/admin/users/:telegramId/revoke`
 - `POST /api/admin/files/:fileId/grant/:telegramId`, `DELETE /api/admin/files/:fileId/grant/:telegramId`
 
-Protected API requests require `Authorization: tma <Telegram.WebApp.initData>`. Media preview URLs use short-lived signed tickets; the API checks account status and file grants for every media request, including byte-range requests. Run `bash infra/backup.sh` periodically and copy backups off the server.
+Protected API requests require `Authorization: tma <Telegram.WebApp.initData>`. Media preview uses short-lived HMAC tickets in file-scoped HttpOnly cookies; the API checks account status and current file grants for every media request, including byte-range requests. Run `bash infra/backup.sh` periodically and copy backups off the server.
