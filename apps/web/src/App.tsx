@@ -95,21 +95,15 @@ export default function App() {
     loadAdmin().catch(error => setMessage(error instanceof Error ? error.message : "Admin ma’lumotlari yuklanmadi."));
   }, [role, loadAdmin]);
 
-  useEffect(() => () => { if (viewer?.url) URL.revokeObjectURL(viewer.url); }, [viewer]);
 
   async function openFile(file: FileItem) {
     setBusy(true);
     try {
-      const response = await fetch(API + `/api/files/${file.id}/stream`, { headers });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.message ?? body?.error ?? "Faylni ochib bo‘lmadi.");
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const mime = response.headers.get("Content-Type") ?? file.mimeType;
-      const kind = mime.startsWith("image/") ? "image" : mime.startsWith("video/") ? "video" : mime.startsWith("audio/") ? "audio" : "pdf";
-      setViewer({ file, url, kind });
+      const response = await fetch(API + `/api/files/${file.id}/ticket`, { headers });
+      const ticket = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(ticket?.message ?? ticket?.error ?? "Faylni ochib bo‘lmadi.");
+      const kind = file.mimeType.startsWith("image/") ? "image" : file.mimeType.startsWith("video/") ? "video" : file.mimeType.startsWith("audio/") ? "audio" : "pdf";
+      setViewer({ file, url: API + ticket.url, kind });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Faylni ochib bo‘lmadi.");
     } finally { setBusy(false); }
@@ -232,6 +226,6 @@ export default function App() {
       </section>
     </div>}
     <footer>Secure Library · Kirish faqat Telegram orqali tasdiqlangan hisoblar uchun.</footer>
-    {viewer && <div className="viewer-backdrop" onClick={() => { URL.revokeObjectURL(viewer.url); setViewer(null); }}><section className="viewer" onClick={e => e.stopPropagation()}><div className="viewer-head"><strong>{viewer.file.title}</strong><button onClick={() => { URL.revokeObjectURL(viewer.url); setViewer(null); }}>Yopish ×</button></div><div className="viewer-body">{viewer.kind === "image" ? <img src={viewer.url} alt={viewer.file.title}/> : viewer.kind === "video" ? <video src={viewer.url} controls controlsList="nodownload" playsInline/> : viewer.kind === "audio" ? <audio src={viewer.url} controls controlsList="nodownload"/> : <iframe src={viewer.url + "#toolbar=0&navpanes=0"} title={viewer.file.title}/>}</div></section></div>}
+    {viewer && <div className="viewer-backdrop" onClick={() => setViewer(null)}><section className="viewer" onClick={e => e.stopPropagation()}><div className="viewer-head"><strong>{viewer.file.title}</strong><button onClick={() => setViewer(null)}>Yopish ×</button></div><div className="viewer-body">{viewer.kind === "image" ? <img src={viewer.url} alt={viewer.file.title}/> : viewer.kind === "video" ? <video src={viewer.url} controls controlsList="nodownload" playsInline/> : viewer.kind === "audio" ? <audio src={viewer.url} controls controlsList="nodownload"/> : <iframe src={viewer.url + "#toolbar=0&navpanes=0"} title={viewer.file.title}/>}</div></section></div>}
   </main>;
 }
