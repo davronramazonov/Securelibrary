@@ -216,11 +216,18 @@ app.get("/api/files/:id/ticket", { preHandler: (app as any).authenticate }, asyn
   const file = await authorizedFile(String(request.params.id), request.authUser);
   if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
   const ticket = issueMediaTicket(request.authUser.id, file.id);
-  return { url: `/api/media/${encodeURIComponent(file.id)}?ticket=${encodeURIComponent(ticket)}`, expiresInSeconds: 900 };
+  const mediaPath = "/api/media/" + encodeURIComponent(file.id);
+  const cookieName = "sl_media_" + file.id;
+  reply.header("Set-Cookie", cookieName + "=" + ticket + "; Max-Age=900; Path=" + mediaPath + "; HttpOnly; Secure; SameSite=Strict");
+  return { url: mediaPath, expiresInSeconds: 900 };
 });
 
 app.get("/api/media/:id", async (request: any, reply) => {
-  const ticket = verifyMediaTicket(String(request.query?.ticket ?? ""), String(request.params.id));
+  const fileId = String(request.params.id);
+  const cookieName = "sl_media_" + fileId;
+  const cookieHeader = String(request.headers.cookie ?? "");
+  const cookieValue = cookieHeader.split(";").map((part: string) => part.trim()).find((part: string) => part.startsWith(cookieName + "="))?.slice(cookieName.length + 1) ?? "";
+  const ticket = verifyMediaTicket(cookieValue, fileId);
   if (!ticket) return reply.code(401).send({ error: "INVALID_OR_EXPIRED_TICKET" });
   const user = await prisma.user.findUnique({ where: { id: ticket.userId } });
   if (!user || user.status !== UserStatus.ACTIVE) return reply.code(404).send({ error: "NOT_FOUND" });
