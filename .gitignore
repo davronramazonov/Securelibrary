@@ -8,3 +8,5 @@ uploads
 storage
 .DS_Store
 *.log
+backups
+private-storage
