@@ -18,9 +18,12 @@ export default function PdfReader({ url }: { url: string }) {
     let cancelled = false;
     setLoading(true);
     setError("");
+    setPdf(null);
+    setPages(0);
+    setPage(1);
     const task = getDocument({ url, rangeChunkSize: 65536 });
     task.promise.then(document => {
-      if (cancelled) { void document.destroy(); return; }
+      if (cancelled) return;
       setPdf(document);
       setPages(document.numPages);
       setPage(1);
@@ -57,7 +60,7 @@ export default function PdfReader({ url }: { url: string }) {
         if (!canvas || !context) throw new Error("PDF canvas yaratilmadi.");
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
-        renderTask = currentPage.render({ canvasContext: context, viewport });
+        renderTask = currentPage.render({ canvas, canvasContext: context, viewport });
         await renderTask.promise;
       } catch (reason) {
         if (!cancelled) setError(reason instanceof Error ? reason.message : "PDF sahifasini chizib bo‘lmadi.");
