@@ -7,20 +7,21 @@ import { PrismaClient, UserRole, UserStatus } from "@prisma/client";
 import { validateTelegramInitData } from "./telegram-auth.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { MalwareDetectedError, scanBufferWithClamAV } from "./clamav.js";
+import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import dotenv from "dotenv";
 
 dotenv.config({ path: path.resolve(process.cwd(), "../../.env") });
 
 const prisma = new PrismaClient();
-const execFileAsync = promisify(execFile);
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? "./private-storage");
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
 const STREAM_TOKEN_SECRET = process.env.STREAM_TOKEN_SECRET ?? "";
+const CONVERTER_URL = process.env.CONVERTER_URL ?? "http://converter:3100";
+const CONVERTER_SHARED_SECRET = process.env.CONVERTER_SHARED_SECRET ?? "";
 if (STREAM_TOKEN_SECRET.length < 32) throw new Error("STREAM_TOKEN_SECRET must contain at least 32 characters");
+if (CONVERTER_SHARED_SECRET.length < 32) throw new Error("CONVERTER_SHARED_SECRET must contain at least 32 characters");
 const app = Fastify({ logger: true, trustProxy: true, bodyLimit: MAX_UPLOAD_BYTES + 2 * 1024 * 1024 });
 const allowedExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov"]);
 const mimeByExtension: Record<string, string> = {
@@ -179,22 +180,35 @@ async function previewPath(storageKey: string, extension: string) {
     return { path: source, mime: mimeByExtension[extension], name: "preview" + extension };
   }
   const cacheDir = path.join(STORAGE_DIR, ".preview-cache");
-  await mkdir(cacheDir, { recursive: true });
+  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   const output = path.join(cacheDir, storageKey + ".pdf");
   try { await stat(output); }
   catch {
-    const workDir = await mkdtemp(path.join(cacheDir, "convert-"));
-    const profile = "file://" + path.join(workDir, "profile");
-    const generated = path.join(workDir, path.basename(source, path.extname(source)) + ".pdf");
-    try {
-      await execFileAsync("libreoffice", ["-env:UserInstallation=" + profile, "--headless", "--convert-to", "pdf", "--outdir", workDir, source], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
-      await stat(generated);
-      await rename(generated, output);
-    } finally {
-      await rm(workDir, { recursive: true, force: true });
+    const sourceBuffer = await readFile(source);
+    const response = await fetch(CONVERTER_URL + "/convert", {
+      method: "POST",
+      headers: {
+        "content-type": "application/octet-stream",
+        "x-converter-token": CONVERTER_SHARED_SECRET,
+        "x-file-extension": extension,
+      },
+      body: sourceBuffer,
+      signal: AbortSignal.timeout(150_000),
+    });
+    if (!response.ok) throw new Error("Isolated document conversion failed: " + response.status);
+    const pdfBuffer = Buffer.from(await response.arrayBuffer());
+    if (!pdfBuffer.length || pdfBuffer.length > 200 * 1024 * 1024 || pdfBuffer.subarray(0, 5).toString() !== "%PDF-") {
+      throw new Error("Converter returned an invalid PDF");
     }
-    await stat(output);
+    const temporary = output + "." + randomUUID() + ".tmp";
+    try {
+      await writeFile(temporary, pdfBuffer, { flag: "wx", mode: 0o600 });
+      await rename(temporary, output);
+    } finally {
+      await unlink(temporary).catch(() => undefined);
+    }
   }
+  await stat(output);
   return { path: output, mime: "application/pdf", name: "preview.pdf" };
 }
 
@@ -307,6 +321,16 @@ app.post("/api/admin/files", {
   if (!buffer?.length || !originalName) return reply.code(400).send({ error: "FILE_REQUIRED" });
   if (buffer.length > MAX_UPLOAD_BYTES) return reply.code(413).send({ error: "FILE_TOO_LARGE" });
   if (!fileSignatureMatches(buffer, extension)) return reply.code(415).send({ error: "FILE_CONTENT_MISMATCH", message: "Fayl turi va ichki formati mos kelmadi." });
+  try {
+    await scanBufferWithClamAV(buffer);
+  } catch (error) {
+    if (error instanceof MalwareDetectedError) {
+      await audit(request.authUser.id, "FILE_UPLOAD_REJECTED_MALWARE", "Upload", undefined, request);
+      return reply.code(422).send({ error: "MALWARE_DETECTED", message: "Fayl antivirus tekshiruvidan o'tmadi." });
+    }
+    request.log.error({ err: error }, "ClamAV scanner unavailable; upload rejected");
+    return reply.code(503).send({ error: "MALWARE_SCANNER_UNAVAILABLE", message: "Antivirus tekshiruvi hozir ishlamayapti. Keyinroq urinib ko'ring." });
+  }
   const storageKey = randomUUID() + extension;
   savedPath = path.join(STORAGE_DIR, storageKey);
   try {
