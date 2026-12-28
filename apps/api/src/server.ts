@@ -99,8 +99,8 @@ async function audit(actorId: string, action: string, targetType?: string, targe
 async function authorizedFile(fileId: string, user: NonNullable<any>) {
   return prisma.fileAsset.findFirst({
     where: {
-      id: fileId, isPublished: true,
-      ...(canManage(user.role) ? {} : { grants: { some: { userId: user.id } } }),
+      id: fileId,
+      ...(canManage(user.role) ? {} : { isPublished: true, grants: { some: { userId: user.id } } }),
     },
   });
 }
