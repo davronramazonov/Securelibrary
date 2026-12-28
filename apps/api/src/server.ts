@@ -5,7 +5,7 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { PrismaClient, UserRole, UserStatus } from "@prisma/client";
 import { validateTelegramInitData } from "./telegram-auth.js";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +16,8 @@ const prisma = new PrismaClient();
 const execFileAsync = promisify(execFile);
 const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? "./private-storage");
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
+const STREAM_TOKEN_SECRET = process.env.STREAM_TOKEN_SECRET ?? "";
+if (STREAM_TOKEN_SECRET.length < 32) throw new Error("STREAM_TOKEN_SECRET must contain at least 32 characters");
 const app = Fastify({ logger: true, bodyLimit: MAX_UPLOAD_BYTES + 2 * 1024 * 1024 });
 const allowedExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov"]);
 const mimeByExtension: Record<string, string> = {
@@ -146,6 +148,27 @@ function fileSignatureMatches(buffer: Buffer, extension: string) {
   return false;
 }
 
+type MediaTicket = { userId: string; fileId: string; expiresAt: number };
+function issueMediaTicket(userId: string, fileId: string) {
+  const payload: MediaTicket = { userId, fileId, expiresAt: Math.floor(Date.now() / 1000) + 900 };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = createHmac("sha256", STREAM_TOKEN_SECRET).update(encoded).digest("base64url");
+  return encoded + "." + signature;
+}
+function verifyMediaTicket(ticket: string, fileId: string): MediaTicket | null {
+  const [encoded, signature, extra] = ticket.split(".");
+  if (!encoded || !signature || extra) return null;
+  const expected = createHmac("sha256", STREAM_TOKEN_SECRET).update(encoded).digest();
+  let supplied: Buffer;
+  try { supplied = Buffer.from(signature, "base64url"); } catch { return null; }
+  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString()) as MediaTicket;
+    if (payload.fileId !== fileId || !payload.userId || !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch { return null; }
+}
+
 async function previewPath(storageKey: string, extension: string) {
   const source = path.join(STORAGE_DIR, storageKey);
   if (extension === ".pdf") return { path: source, mime: "application/pdf", name: "preview.pdf" };
@@ -184,6 +207,30 @@ app.get("/api/files", { preHandler: (app as any).authenticate }, async (request:
     orderBy: { createdAt: "desc" },
   });
   return files.map(file => ({ ...file, sizeBytes: file.sizeBytes.toString() }));
+});
+
+app.get("/api/files/:id/ticket", { preHandler: (app as any).authenticate }, async (request: any, reply) => {
+  const file = await authorizedFile(String(request.params.id), request.authUser);
+  if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
+  const ticket = issueMediaTicket(request.authUser.id, file.id);
+  return { url: `/api/media/${encodeURIComponent(file.id)}?ticket=${encodeURIComponent(ticket)}`, expiresInSeconds: 900 };
+});
+
+app.get("/api/media/:id", async (request: any, reply) => {
+  const ticket = verifyMediaTicket(String(request.query?.ticket ?? ""), String(request.params.id));
+  if (!ticket) return reply.code(401).send({ error: "INVALID_OR_EXPIRED_TICKET" });
+  const user = await prisma.user.findUnique({ where: { id: ticket.userId } });
+  if (!user || user.status !== UserStatus.ACTIVE) return reply.code(404).send({ error: "NOT_FOUND" });
+  const file = await authorizedFile(String(request.params.id), user);
+  if (!file) return reply.code(404).send({ error: "NOT_FOUND" });
+  try {
+    const ext = path.extname(file.originalName).toLowerCase();
+    const preview = await previewPath(file.storageKey, ext);
+    return await sendRangedFile(request, reply, preview.path, preview.mime, preview.name);
+  } catch (error) {
+    request.log.error({ err: error, fileId: file.id }, "Media preview failed");
+    return reply.code(415).send({ error: "PREVIEW_FAILED", message: "Bu faylni ko‘rish uchun preview yaratib bo‘lmadi." });
+  }
 });
 
 app.get("/api/files/:id/stream", { preHandler: (app as any).authenticate }, async (request: any, reply) => {
