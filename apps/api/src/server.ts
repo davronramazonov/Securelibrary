@@ -18,7 +18,7 @@ const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR ?? "./private-storage")
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_MB ?? 100) * 1024 * 1024;
 const STREAM_TOKEN_SECRET = process.env.STREAM_TOKEN_SECRET ?? "";
 if (STREAM_TOKEN_SECRET.length < 32) throw new Error("STREAM_TOKEN_SECRET must contain at least 32 characters");
-const app = Fastify({ logger: true, bodyLimit: MAX_UPLOAD_BYTES + 2 * 1024 * 1024 });
+const app = Fastify({ logger: true, trustProxy: true, bodyLimit: MAX_UPLOAD_BYTES + 2 * 1024 * 1024 });
 const allowedExtensions = new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov"]);
 const mimeByExtension: Record<string, string> = {
   ".pdf": "application/pdf", ".doc": "application/msword",
