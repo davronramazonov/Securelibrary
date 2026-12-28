@@ -3,12 +3,12 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.CONVERTER_PORT ?? 3100);
 const TOKEN = process.env.CONVERTER_SHARED_SECRET ?? "";
-const MAX_BYTES = Number(process.env.MAX_CONVERSION_BYTES ?? 100 * 1024 * 1024);
+const MAX_BYTES = Number(process.env.MAX_CONVERSION_MB ?? 100) * 1024 * 1024;
 const OFFICE_EXTENSIONS = new Set([".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"]);
 let activeJobs = 0;
 
@@ -42,12 +42,15 @@ const server = createServer(async (request, response) => {
   activeJobs += 1;
   let workDir = "";
   try {
+    const declaredLength = Number(request.headers["content-length"] ?? 0);
+    if (declaredLength > MAX_BYTES) return sendJson(response, 413, { error: "FILE_TOO_LARGE" });
     const chunks = [];
     let total = 0;
     for await (const chunk of request) {
       total += chunk.length;
       if (total > MAX_BYTES) {
-        request.destroy();
+        sendJson(response, 413, { error: "FILE_TOO_LARGE" });
+        request.resume();
         return;
       }
       chunks.push(chunk);
