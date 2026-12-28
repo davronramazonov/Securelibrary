@@ -15,5 +15,6 @@ jobs:
       - run: npm install
       - run: npm --workspace apps/api run db:generate
       - run: npm --workspace apps/api run build
+      - run: npm --workspace apps/api test
       - run: npm --workspace apps/bot run build
       - run: npm --workspace apps/web run build
