@@ -163,7 +163,6 @@ networks:
     driver: bridge
   scanner:
     driver: bridge
-    internal: true
   conversion:
     driver: bridge
     internal: true
