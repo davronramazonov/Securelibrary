@@ -6,7 +6,7 @@
 - Never accept a Telegram user ID from a request body as proof of identity.
 - Super Admin IDs are configured through the server-side `SUPER_ADMIN_IDS` variable.
 - Server-side role checks protect administrative operations; actions are written to the audit log.
-- Media tickets are HMAC-signed, short-lived, bound to one user and one file. The API checks the user's active status and current file grant on every media/range request.
+- Media tickets are HMAC-signed, short-lived, stored in an HttpOnly, Secure, SameSite cookie scoped to one file, and bound to one user and one file. The API checks the user's active status and current file grant on every media/range request.
 
 ## File handling
 - Never expose the storage volume as a static web directory.
